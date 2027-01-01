@@ -1,0 +1,49 @@
+name: Publish evaluated 0.3.3 candidate
+on:
+  push:
+    branches: ['candidate/0.3.3-rc.1']
+    paths: ['.github/workflows/candidate-033-rc1.yml']
+permissions:
+  actions: read
+  contents: write
+jobs:
+  publish-candidate:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Retrieve immutable evaluated artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist incoming
+          # Use the exact artifacts from the evaluated run, not a new build.
+          gh api "repos/$REPO/actions/artifacts/18413052996/zip" > incoming/android.zip
+          gh api "repos/$REPO/actions/artifacts/18413248533/zip" > incoming/windows.zip
+          cat > incoming/SHA256SUMS <<'SUMS'
+          7d251d34f38770b195af3710ada6463c33ee66d9407df1a0b03d7bf1bfcb85f4  android.zip
+          cbf0020cc42c63e3fe8fb4023ef7518b160dc24047f01341f391a9df019bbee0  windows.zip
+          SUMS
+          (cd incoming && sha256sum -c SHA256SUMS)
+          unzip -q incoming/android.zip -d dist
+          unzip -q incoming/windows.zip -d dist
+          cd dist
+          for f in DanmaSnag-Android-arm.apk DanmaSnag-Android-arm64.apk DanmaSnag-Android-x64.apk DanmaSnag-Windows-x64.zip; do test -s "$f"; done
+          sha256sum DanmaSnag-Android-arm.apk DanmaSnag-Android-arm64.apk DanmaSnag-Android-x64.apk DanmaSnag-Windows-x64.zip > SHA256SUMS.txt
+      - name: Publish separate prerelease only
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat > notes.md <<'NOTES'
+          ## v0.3.3 候选版（非正式稳定版本）
+          - 修正画质 ID、竖屏视频选轨、备用 CDN、部分完成进度与异常退出阶段记录。
+          - Android 登录态用 Keystore AES-GCM 持久化，并保留暂时网络失败的已验证会话；媒体封装迁至独立进程，异常时保留原始轨道。
+          - 验收：23 项 Flutter 测试、Windows/Android 构建、Android 16 x64 与 ARM64 转译各两次冷启动通过；两种架构各完成 Keystore 和 H.264/AAC 双轨封装测试，x64 FLV 转码通过。
+          - **已知未通过：ARM64 转译环境的 FLV 转码在 90 秒后超时；ARM 真机 FLV 和真实 B 站登录/授权资源下载尚未验证。** 这是便于验证主要修复的候选版，不替换现有稳定版。APK 内部版本为 0.3.3，测试签名可能要求重新安装。
+          - 原始验收：[GitHub Actions run 53168413171](https://github.com/carry-yu-0239/DanmaSnag/actions/runs/53168413171)
+          NOTES
+          gh release create v0.3.3-rc.1 dist/* --repo "$REPO" --prerelease --latest=false --target c92ceba84c4dd9525e818868555619261435409e --title "DanmaSnag v0.3.3-rc.1（候选版）" --notes-file notes.md
