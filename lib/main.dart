@@ -579,14 +579,14 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
         title: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Container(
-              width: 34,
-              height: 34,
-              decoration: BoxDecoration(
-                color: scheme.primary,
-                borderRadius: BorderRadius.circular(9),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(8),
+              child: Image.asset(
+                'assets/app_icon.png',
+                width: 34,
+                height: 34,
+                fit: BoxFit.cover,
               ),
-              child: Icon(Icons.download_rounded, color: scheme.onPrimary),
             ),
             const SizedBox(width: 10),
             const Text(

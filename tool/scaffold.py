@@ -21,3 +21,8 @@ for nm in ("windows/runner/main.cpp","windows/runner/Runner.rc"):
         s=file.read_text()
         s=s.replace('L"danmasnag"','L"DanmaSnag"').replace('"danmasnag\\0"','"DanmaSnag\\0"')
         file.write_text(s)
+
+# Preserve the user-provided DanmaSnag mark in generated platform runners.
+icons=root/"tool/icons"
+shutil.copytree(icons/"android/res", root/"android/app/src/main/res", dirs_exist_ok=True)
+shutil.copy2(icons/"windows/app_icon.ico", root/"windows/runner/resources/app_icon.ico")

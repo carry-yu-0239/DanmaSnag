@@ -477,6 +477,7 @@ class _SettingsPageState extends State<SettingsPage> {
                     ),
                     if (!prefs.get<bool>('dynamicColor'))
                       choice('seed', '主题颜色', {
+                        0xff136638: '森林绿',
                         0xff297c80: '青绿',
                         0xff6750a4: '紫罗兰',
                         0xff3367ad: '蓝',
@@ -486,7 +487,7 @@ class _SettingsPageState extends State<SettingsPage> {
                   ]),
                   const SizedBox(height: 8),
                   Text(
-                    'DanmaSnag 0.2.0 · GPL-3.0',
+                    'DanmaSnag 0.2.1 · GPL-3.0',
                     style: Theme.of(context).textTheme.bodySmall,
                   ),
                 ],

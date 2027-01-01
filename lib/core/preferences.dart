@@ -46,7 +46,7 @@ class Preferences extends ChangeNotifier {
   static const defaults = <String, dynamic>{
     'theme': 'system',
     'dynamicColor': true,
-    'seed': 0xff297c80,
+    'seed': 0xff136638,
     'clipboard': false,
     'autoParse': false,
     'scope': 'current',
@@ -83,7 +83,14 @@ class Preferences extends ChangeNotifier {
     }
     for (final entry in <String, Iterable<Object>>{
       'theme': ['system', 'light', 'dark'],
-      'seed': [0xff297c80, 0xff6750a4, 0xff3367ad, 0xff66774a, 0xffa74945],
+      'seed': [
+        0xff136638,
+        0xff297c80,
+        0xff6750a4,
+        0xff3367ad,
+        0xff66774a,
+        0xffa74945,
+      ],
       'codec': codecs.keys,
       'height': heights,
       'audioQuality': audioQualities.keys,
