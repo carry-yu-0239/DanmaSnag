@@ -58,8 +58,9 @@ class Transfer {
     final etag = r.headers.value('etag');
     int? total;
     if (r.statusCode == 206) {
-      final m = RegExp(r'^bytes (\d+)-(\d+)/(\d+)$')
-          .firstMatch(r.headers.value('content-range') ?? '');
+      final m = RegExp(
+        r'^bytes (\d+)-(\d+)/(\d+)$',
+      ).firstMatch(r.headers.value('content-range') ?? '');
       if (m == null ||
           int.parse(m[1]!) != offset ||
           int.parse(m[2]!) < offset ||

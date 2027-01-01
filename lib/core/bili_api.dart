@@ -112,7 +112,8 @@ class BiliApi {
               receiveTimeout: const Duration(seconds: 30),
               followRedirects: false,
               headers: {
-                'User-Agent': 'DanmaSnag/0.1 (+https://github.com/carry-yu-0239/DanmaSnag)',
+                'User-Agent':
+                    'DanmaSnag/0.1 (+https://github.com/carry-yu-0239/DanmaSnag)',
                 'Referer': 'https://www.bilibili.com/',
               },
             ),

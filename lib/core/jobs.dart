@@ -380,8 +380,9 @@ class JobQueue extends ChangeNotifier {
         final folder = Directory(path.join(out.path, 'subtitles'));
         await folder.create(recursive: true);
         if (subs.isEmpty) {
-          await File(path.join(folder.path, '无字幕.txt'))
-              .writeAsString('当前视频没有返回字幕轨道。');
+          await File(
+            path.join(folder.path, '无字幕.txt'),
+          ).writeAsString('当前视频没有返回字幕轨道。');
           return;
         }
         for (final s in subs) {
@@ -393,10 +394,12 @@ class JobQueue extends ChangeNotifier {
             throw const ApiFailure('字幕格式异常');
           final rows = obj['body'] as List;
           await File(path.join(folder.path, '$stem.json')).writeAsBytes(raw);
-          await File(path.join(folder.path, '$stem.srt'))
-              .writeAsString(subtitleText(rows));
-          await File(path.join(folder.path, '$stem.vtt'))
-              .writeAsString(subtitleText(rows, vtt: true));
+          await File(
+            path.join(folder.path, '$stem.srt'),
+          ).writeAsString(subtitleText(rows));
+          await File(
+            path.join(folder.path, '$stem.vtt'),
+          ).writeAsString(subtitleText(rows, vtt: true));
         }
       };
     for (final step in steps.entries) {

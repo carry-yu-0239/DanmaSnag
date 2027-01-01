@@ -118,8 +118,9 @@ void main() {
           final target = File('${dir.path}/$mode.mp4');
           if (mode > 0) {
             await File('${target.path}.part').writeAsBytes([1, 2]);
-            await File('${target.path}.resume.json')
-                .writeAsString('{"key":"test","etag":"\\"abc\\""}');
+            await File(
+              '${target.path}.resume.json',
+            ).writeAsString('{"key":"test","etag":"\\"abc\\""}');
           }
           ignore = mode == 2;
           await tr.fetch(uri, target, CancelToken(), (_) {}, assetKey: 'test');
