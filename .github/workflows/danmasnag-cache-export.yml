@@ -37,10 +37,11 @@ jobs:
           flutter test
       - name: Prepare one ephemeral debug test identity
         run: |
+          ks="$RUNNER_TEMP/danmasnag-test.jks"
+          keytool -genkeypair -noprompt -storetype JKS -keystore "$ks" -storepass android -keypass android -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 3650 -dname "CN=Android Debug,O=Android,C=US"
           mkdir -p "$HOME/.android"
-          if [ ! -f "$HOME/.android/debug.keystore" ]; then
-            keytool -genkeypair -noprompt -storetype JKS -keystore "$HOME/.android/debug.keystore" -storepass android -keypass android -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 3650 -dname "CN=Android Debug,O=Android,C=US"
-          fi
+          cp "$ks" "$HOME/.android/debug.keystore"
+          echo "DANMA_CI_KEYSTORE=$ks" >> "$GITHUB_ENV"
       - name: Build Android APKs
         shell: bash
         run: |
@@ -61,6 +62,16 @@ jobs:
             if test -d "$folder"; then find "$folder" -name '*.apk' -print -exec cp {} native-tests/instrumentation.apk \; ; fi
           done
           test -s native-tests/instrumentation.apk
+      - name: Verify app and instrumentation signer identity
+        shell: bash
+        run: |
+          set -euo pipefail
+          buildtools=$(find "${ANDROID_HOME:-$ANDROID_SDK_ROOT}/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)
+          for apk in artifacts/*.apk native-tests/instrumentation.apk; do
+            "$buildtools/apksigner" verify --verbose --print-certs "$apk"
+          done
+          python tool/apk_certificate_check.py artifacts/*.apk native-tests/instrumentation.apk
+          rm -f "$DANMA_CI_KEYSTORE"
       - uses: actions/upload-artifact@v4
         with:
           name: android

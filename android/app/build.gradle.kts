@@ -38,6 +38,18 @@ android {
 
     packagingOptions.jniLibs.useLegacyPackaging = true
 
+    // Only CI supplies a temporary shared test key. Normal builds and any
+    // locally configured release key retain the original upstream behavior.
+    val ciKey = System.getenv("DANMA_CI_KEYSTORE")
+    if (ciKey != null) {
+        signingConfigs.getByName("debug").apply {
+            storeFile = file(ciKey)
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+        }
+    }
+
     val keyProperties = Properties().also {
         val properties = rootProject.file("key.properties")
         if (properties.exists())
@@ -65,7 +77,7 @@ android {
 
     buildTypes {
         all {
-            signingConfig = config ?: signingConfigs["debug"]
+            signingConfig = if (ciKey != null) signingConfigs["debug"] else config ?: signingConfigs["debug"]
         }
         release {
             if (project.hasProperty("dev")) {
