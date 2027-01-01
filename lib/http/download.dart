@@ -40,6 +40,7 @@ abstract final class DownloadHttp {
     );
     if (res case Success(:final response)) {
       final dash = response.dash;
+      if (response.localExportProtected) entry.localExportAllowed = false;
 
       // segments
       if (ep != null) entry.segments = response.clipInfoList;
@@ -59,6 +60,7 @@ abstract final class DownloadHttp {
           response.supportFormats!,
           Pref.preferCodecs,
         );
+        if (videoDash.localExportProtected) entry.localExportAllowed = false;
         final videoUrl = VideoUtils.getCdnUrl(videoDash.playUrls);
 
         entry
@@ -84,6 +86,7 @@ abstract final class DownloadHttp {
             ..audioQuality = audioDash.id
             ..audioQualityPithyDescription = audioDash.quality;
 
+          if (audioDash.localExportProtected) entry.localExportAllowed = false;
           final audioUrl = VideoUtils.getCdnUrl(
             audioDash.playUrls,
             isAudio: true,
@@ -99,7 +102,7 @@ abstract final class DownloadHttp {
             frameRate: audioDash.frameRate ?? '',
             width: audioDash.width ?? 1,
             height: audioDash.height ?? 1,
-            dashDrmType: 0,
+            dashDrmType: audioDash.localExportProtected ? 1 : 0,
           );
           entry.hasDashAudio = true;
         }
@@ -124,7 +127,7 @@ abstract final class DownloadHttp {
             frameRate: videoDash.frameRate ?? '',
             width: videoDash.width ?? 1,
             height: videoDash.height ?? 1,
-            dashDrmType: 0,
+            dashDrmType: videoDash.localExportProtected ? 1 : 0,
           );
         }
 

@@ -13,6 +13,7 @@ import 'package:PiliPlus/models/common/video/source_type.dart';
 import 'package:PiliPlus/models_new/download/bili_download_entry_info.dart';
 import 'package:PiliPlus/pages/common/multi_select/base.dart';
 import 'package:PiliPlus/pages/download/downloading/view.dart';
+import 'package:PiliPlus/services/download/cache_export.dart';
 import 'package:PiliPlus/services/download/download_service.dart';
 import 'package:PiliPlus/utils/duration_utils.dart';
 import 'package:PiliPlus/utils/extension/num_ext.dart';
@@ -125,6 +126,23 @@ class DetailItem extends StatelessWidget {
                     child: const Text('空降片段'),
                   ),
                 if (entry.isCompleted) ...[
+                  if (CacheExport.available(entry)) ...[
+                    DialogOption(
+                      onPressed: () {
+                        Get.back();
+                        CacheExport.showExport(entry);
+                      },
+                      child: const Text('导出 MP4'),
+                    ),
+                    if (CacheExport.supportsMkv)
+                      DialogOption(
+                        onPressed: () {
+                          Get.back();
+                          CacheExport.showExport(entry, mkv: true);
+                        },
+                        child: const Text('导出 MKV'),
+                      ),
+                  ],
                   if (entry.ep != null)
                     DialogOption(
                       onPressed: () => _onUpdate(
@@ -391,7 +409,15 @@ class DetailItem extends StatelessWidget {
                       Positioned(
                         right: 0,
                         bottom: 0,
-                        child: entry.moreBtn(theme.colorScheme),
+                        child: entry.moreBtn(
+                          theme.colorScheme,
+                          onExportMp4: CacheExport.available(entry)
+                              ? () => CacheExport.showExport(entry)
+                              : null,
+                          onExportMkv: CacheExport.available(entry) && CacheExport.supportsMkv
+                              ? () => CacheExport.showExport(entry, mkv: true)
+                              : null,
+                        ),
                       ),
                     ] else
                       Positioned(

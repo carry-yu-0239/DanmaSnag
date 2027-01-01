@@ -5,8 +5,27 @@ import android.os.Build
 import android.os.Bundle
 import android.view.WindowManager.LayoutParams
 import com.ryanheise.audioservice.AudioServiceActivity
+import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : AudioServiceActivity() {
+    override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
+        super.configureFlutterEngine(flutterEngine)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "danmasnag/cache_export")
+            .setMethodCallHandler { call, result ->
+                if (call.method != "mux") {
+                    result.notImplemented()
+                } else {
+                    val args = Bundle().apply {
+                        putString("video", call.argument<String>("video"))
+                        putString("audio", call.argument<String>("audio"))
+                        putString("output", call.argument<String>("output"))
+                    }
+                    CacheExportBridge.mux(applicationContext, args, result)
+                }
+            }
+    }
+
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         if (AndroidHelper.isFoldable) {

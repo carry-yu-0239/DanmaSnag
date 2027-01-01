@@ -215,7 +215,7 @@ void main() async {
             ? const .new(width: 0, height: 0)
             : DeviceUtils.desktopMinSize
         ..isVisibleInTaskbar = true
-        ..title = Constants.appName;
+        ..title = Constants.displayAppName;
       if (useContentUnderTitleBar) window.setContentUnderTitleBar(true);
       if (Pref.isWindowMaximized) window.maximize();
       void show([_]) => window
@@ -299,7 +299,7 @@ class MyApp extends StatelessWidget {
   Widget build(BuildContext context) {
     final (light, dark) = getAllTheme();
     return GetMaterialApp(
-      title: Constants.appName,
+      title: Constants.displayAppName,
       theme: light,
       darkTheme: dark,
       themeMode: ThemeUtils.themeMode = Pref.themeMode,

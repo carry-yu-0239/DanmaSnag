@@ -1,3 +1,14 @@
+# DanmaSnag · PiliPlus 缓存导出版
+
+基于 [PiliPlus](https://github.com/bggRGjQaUbCoE/PiliPlus) 完整源码基线
+`b730398380aaa00cd7672fd7fb5f45929a8449bb`，保留其所有原有功能和 GPL-3.0 许可证。
+在已完成的普通视频缓存菜单中新增 MP4 导出（桌面还支持 MKV）。Android 使用独立
+MediaMuxer 进程，桌面优先用随发行包提供的 LGPL FFmpeg；不重新下载、不重新编码，
+不改变原缓存。需要源资源允许导出；受保护、收费、加密及未完成缓存不支持导出。
+Android 采用独立安装标识，可与原版 PiliPlus 和旧 DanmaSnag 并存。
+
+以下为 PiliPlus 原版项目说明及致谢。
+
 <div align="center">
     <img width="200" height="200" src="assets/images/logo/logo.png">
 </div>

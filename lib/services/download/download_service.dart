@@ -167,6 +167,10 @@ class DownloadService extends GetxService {
       hasDashAudio: false,
       audioOnly: audioOnly,
       isCompleted: false,
+      localExportAllowed: videoDetail?.rights == null
+          ? null
+          : videoDetail!.rights!.allowsLocalExport &&
+                videoDetail.isUpowerExclusive != true,
       totalBytes: 0,
       downloadedBytes: 0,
       title: videoDetail?.title ?? videoArc!.title!,
@@ -625,6 +629,7 @@ class DownloadService extends GetxService {
       final noVolumeBefore = entry.volume == null;
 
       final qaBefore = entry.preferedVideoQuality;
+      final exportBefore = entry.localExportAllowed;
       final mediaFileInfo = await DownloadHttp.getVideoUrl(
         entry: entry,
         ep: entry.ep,
@@ -634,7 +639,8 @@ class DownloadService extends GetxService {
       if (qaBefore != entry.preferedVideoQuality) waitDownloadQueue.refresh();
 
       // pgc segments, volume
-      if ((noSegmentBefore && entry.segments != null) ||
+      if (exportBefore != entry.localExportAllowed ||
+          (noSegmentBefore && entry.segments != null) ||
           (noVolumeBefore && entry.volume != null)) {
         await _updateBiliDownloadEntryJson(entry);
       }

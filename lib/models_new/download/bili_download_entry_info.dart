@@ -26,6 +26,8 @@ class BiliDownloadEntryInfo with MultiSelectData {
   bool hasDashAudio;
   bool audioOnly;
   bool isCompleted;
+  // Null means an older cache or missing permission metadata.
+  bool? localExportAllowed;
   int totalBytes;
   int downloadedBytes;
   final String title;
@@ -138,7 +140,11 @@ class BiliDownloadEntryInfo with MultiSelectData {
     AudioPage.toAudioPage(offline: true, cid: cid);
   }
 
-  Widget moreBtn(ColorScheme colorScheme) => SizedBox(
+  Widget moreBtn(
+    ColorScheme colorScheme, {
+    VoidCallback? onExportMp4,
+    VoidCallback? onExportMkv,
+  }) => SizedBox(
     width: 29,
     height: 29,
     child: PopupMenuButton(
@@ -150,6 +156,18 @@ class BiliDownloadEntryInfo with MultiSelectData {
         size: 18,
       ),
       itemBuilder: (_) => [
+        if (onExportMp4 != null)
+          PopupMenuItem(
+            height: 38,
+            onTap: onExportMp4,
+            child: const Text('导出 MP4', style: TextStyle(fontSize: 13)),
+          ),
+        if (onExportMkv != null)
+          PopupMenuItem(
+            height: 38,
+            onTap: onExportMkv,
+            child: const Text('导出 MKV', style: TextStyle(fontSize: 13)),
+          ),
         PopupMenuItem(
           height: 38,
           onTap: toAudioPage,
@@ -190,6 +208,7 @@ class BiliDownloadEntryInfo with MultiSelectData {
     this.hasDashAudio = false,
     this.audioOnly = false,
     required this.isCompleted,
+    this.localExportAllowed,
     required this.totalBytes,
     required this.downloadedBytes,
     required this.title,
@@ -232,6 +251,7 @@ class BiliDownloadEntryInfo with MultiSelectData {
     hasDashAudio: json['has_dash_audio'] as bool,
     audioOnly: json['audio_only'] ?? false,
     isCompleted: json['is_completed'] as bool,
+    localExportAllowed: json['local_export_allowed'] as bool?,
     totalBytes: json['total_bytes'] as int,
     downloadedBytes: json['downloaded_bytes'] as int,
     title: json['title'] as String,
@@ -282,6 +302,7 @@ class BiliDownloadEntryInfo with MultiSelectData {
     'has_dash_audio': hasDashAudio,
     'audio_only': audioOnly,
     'is_completed': isCompleted,
+    'local_export_allowed': ?localExportAllowed,
     'total_bytes': totalBytes,
     'downloaded_bytes': downloadedBytes,
     'title': title,

@@ -5,7 +5,28 @@ import 'package:PiliPlus/models_new/sponsor_block/segment_item.dart';
 import 'package:PiliPlus/utils/extension/iterable_ext.dart';
 import 'package:flutter/foundation.dart' show kDebugMode;
 
+bool _localMediaProtected(Map json) =>
+    [
+      'is_drm',
+      'drm_type',
+      'drmType',
+      'dash_drm_type',
+      'dashDrmType',
+      'need_vip',
+      'need_login',
+      'is_preview',
+      'marlin_token',
+    ].any((key) {
+      final value = json[key];
+      return value != null &&
+          value != false &&
+          value != 0 &&
+          value != '0' &&
+          value != '';
+    });
+
 class PlayUrlModel {
+  bool localExportProtected = false;
   PlayUrlModel({
     this.from,
     this.result,
@@ -79,6 +100,9 @@ class PlayUrlModel {
   }
 
   PlayUrlModel.fromJson(Map<String, dynamic> json) {
+    localExportProtected =
+        _localMediaProtected(json) ||
+        (json['dash'] is Map && _localMediaProtected(json['dash']));
     from = json['from'];
     result = json['result'];
     message = json['message'];
@@ -247,6 +271,7 @@ class Durl {
 }
 
 abstract class BaseItem {
+  bool localExportProtected = false;
   late int id;
   String? baseUrl;
   List<String>? backupUrl;
@@ -278,6 +303,7 @@ abstract class BaseItem {
   });
 
   BaseItem.fromJson(Map<String, dynamic> json) {
+    localExportProtected = _localMediaProtected(json);
     id = json['id'];
     baseUrl = json['baseUrl'] ?? json['base_url'];
     backupUrl = ((json['backupUrl'] ?? json['backup_url']) as List?)

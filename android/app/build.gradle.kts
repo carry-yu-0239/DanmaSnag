@@ -28,7 +28,8 @@ android {
     }
 
     defaultConfig {
-        applicationId = "com.example.piliplus"
+        applicationId = "io.danmasnag.piliplus"
+        testInstrumentationRunner = "com.example.piliplus.CacheExportRunner"
         minSdk = flutter.minSdkVersion
         targetSdk = 37
         versionCode = flutter.versionCode
@@ -59,6 +60,8 @@ android {
             resValues = true
         }
     }
+
+    testBuildType = "release"
 
     buildTypes {
         all {
