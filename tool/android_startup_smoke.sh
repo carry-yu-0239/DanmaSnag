@@ -36,7 +36,8 @@ native_integration(){
   local arch="$1"
   adb install -r native-tests/instrumentation.apk
   adb logcat -c
-  adb shell am instrument -w -r "$pkg.test/androidx.test.runner.AndroidJUnitRunner" | tee "startup-evidence/${arch}-native-integration.txt"
+  adb shell am instrument -w -r "$pkg.test/io.danmasnag.danmasnag.NativeIntegrationRunner" | tee "startup-evidence/${arch}-native-integration.txt"
+  adb logcat -d > "startup-evidence/${arch}-media-logcat.txt"
   adb logcat -b crash -d > "startup-evidence/${arch}-media-crash.txt"
   grep -q 'OK (3 tests)' "startup-evidence/${arch}-native-integration.txt"
   if grep -E 'io\.danmasnag\.danmasnag|JNI is not initialized' "startup-evidence/${arch}-media-crash.txt"; then exit 1; fi

@@ -12,9 +12,9 @@ s=s.replace("</application>",'<service android:name=".MediaWorkerService" androi
 manifest.write_text(s)
 gradle=root/"android/app/build.gradle.kts"
 s=gradle.read_text().replace("minSdk = flutter.minSdkVersion","minSdk = 29")
-s=s.replace("defaultConfig {",'defaultConfig {\n        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"',1)
+s=s.replace("defaultConfig {",'defaultConfig {\n        testInstrumentationRunner = "io.danmasnag.danmasnag.NativeIntegrationRunner"',1)
 s+='\nandroid { testBuildType = "release"; buildTypes.getByName("release").proguardFiles("proguard-rules.pro") }\n'
-s+='\ndependencies { implementation("com.antonkarpenko:ffmpeg-kit-min:1.0.3"); androidTestImplementation("androidx.test:runner:1.6.2"); androidTestImplementation("androidx.test.ext:junit:1.2.1") }\n'
+s+='\ndependencies { implementation("com.antonkarpenko:ffmpeg-kit-min:1.0.3") }\n'
 # Flutter release and AGP instrumentation both refer to this same ephemeral debug config.
 s+='''
 val danmaCiKey = System.getenv("DANMA_CI_KEYSTORE")
@@ -33,7 +33,7 @@ if (danmaCiKey != null) {
 '''
 
 gradle.write_text(s)
-(root/"android/app/proguard-rules.pro").write_text("-keep class com.antonkarpenko.ffmpegkit.** { *; }\n-keep class io.danmasnag.danmasnag.SecureSessionStore { *; }\n")
+(root/"android/app/proguard-rules.pro").write_text("-keep class com.antonkarpenko.ffmpegkit.** { *; }\n-keep class io.danmasnag.danmasnag.SecureSessionStore { *; }\n-keep class io.danmasnag.danmasnag.MediaWorkerService { *; }\n")
 test_root=root/"android/app/src/androidTest/java/io/danmasnag/danmasnag"
 test_root.mkdir(parents=True,exist_ok=True)
 shutil.copy2(root/"tool/androidTest/NativeIntegrationTest.kt",test_root/"NativeIntegrationTest.kt")

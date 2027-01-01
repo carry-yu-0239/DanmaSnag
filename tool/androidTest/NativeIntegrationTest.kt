@@ -7,21 +7,50 @@ import android.content.ServiceConnection
 import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.os.*
-import androidx.test.ext.junit.runners.AndroidJUnit4
-import androidx.test.platform.app.InstrumentationRegistry
-import org.junit.Assert.*
-import org.junit.Test
-import org.junit.runner.RunWith
+import android.app.Activity
+import android.app.Instrumentation
 import java.io.File
 import java.security.KeyStore
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
-@RunWith(AndroidJUnit4::class)
-class NativeIntegrationTest {
-    private val instrumentation=InstrumentationRegistry.getInstrumentation()
+/** Framework-only instrumentation: no AndroidX dependencies stripped by release R8. */
+class NativeIntegrationRunner : Instrumentation() {
+    override fun onCreate(arguments:Bundle?) {
+        super.onCreate(arguments)
+        start()
+    }
+    override fun onStart() {
+        val tests=NativeIntegrationTest(this)
+        val cases=listOf(
+            "encryptedSessionSurvivesFreshStoreAndLogout" to tests::encryptedSessionSurvivesFreshStoreAndLogout,
+            "realAndroidMediaWorkerMergesFragmentedTracks" to tests::realAndroidMediaWorkerMergesFragmentedTracks,
+            "isolatedNativeFfmpegConvertsRealFlv" to tests::isolatedNativeFfmpegConvertsRealFlv
+        )
+        val report=StringBuilder()
+        var failures=0
+        for ((name, run) in cases) {
+            try { run(); report.append("PASS ").append(name).append('\n') }
+            catch (e:Throwable) {
+                failures++
+                report.append("FAIL ").append(name).append('\n').append(android.util.Log.getStackTraceString(e)).append('\n')
+            }
+        }
+        if(failures==0) report.append("OK (3 tests)\n")
+        else report.append("FAILED: ").append(failures).append(" of 3 tests\n")
+        finish(if(failures==0) Activity.RESULT_OK else Activity.RESULT_CANCELED, Bundle().apply{putString("stream",report.toString())})
+    }
+}
+
+class NativeIntegrationTest(private val instrumentation:Instrumentation) {
+    private fun assertTrue(value:Boolean) { assertTrue("expected true",value) }
+    private fun assertTrue(message:String?, value:Boolean) { if(!value) throw AssertionError(message ?: "expected true") }
+    private fun assertFalse(value:Boolean) { if(value) throw AssertionError("expected false") }
+    private fun assertEquals(expected:Any?,actual:Any?) {
+        if(expected!=actual) throw AssertionError("expected <$expected>, actual <$actual>")
+    }
     private val context:Context=instrumentation.targetContext
-    @Test fun encryptedSessionSurvivesFreshStoreAndLogout(){
+    fun encryptedSessionSurvivesFreshStoreAndLogout(){
         val alias="DanmaSnag.Session.test"
         val name="danmasnag-session-test"
         val value="""{"cookies":{"SESSDATA":"synthetic-fixture"},"profile":{"uid":42}}"""
@@ -64,7 +93,7 @@ class NativeIntegrationTest {
         try{ex.setDataSource(file.path);return (0 until ex.trackCount).mapNotNull{i->ex.getTrackFormat(i).getString(MediaFormat.KEY_MIME)?.substringBefore('/')}.toSet()}
         finally{ex.release()}
     }
-    @Test fun realAndroidMediaWorkerMergesFragmentedTracks(){
+    fun realAndroidMediaWorkerMergesFragmentedTracks(){
         val dir=File(context.filesDir,"native-test-mux").apply{mkdirs()}
         try{
             val video=fixture(dir,"fixture-video.mp4")
@@ -76,7 +105,7 @@ class NativeIntegrationTest {
             assertEquals(setOf("video","audio"),trackTypes(out))
         }finally{dir.deleteRecursively()}
     }
-    @Test fun isolatedNativeFfmpegConvertsRealFlv(){
+    fun isolatedNativeFfmpegConvertsRealFlv(){
         val dir=File(context.filesDir,"native-test-flv").apply{mkdirs()}
         try{
             val flv=fixture(dir,"fixture.flv")
