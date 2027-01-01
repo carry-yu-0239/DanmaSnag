@@ -33,7 +33,7 @@ class MainActivity : FlutterActivity() {
                     }
                     "export" -> worker.execute {
                         try {
-                            val count = export(checkedFile(call.argument<String>("directory")!!), call.argument<String>("name")!!)
+                            val count = export(checkedFile(call.argument<String>("directory")!!), call.argument<String>("name")!!, call.argument<String>("stem") ?: "video")
                             runOnUiThread { result.success(count) }
                         } catch (e: Exception) {
                             runOnUiThread { result.error("EXPORT", e.message, null) }
@@ -95,18 +95,19 @@ class MainActivity : FlutterActivity() {
             extractors.forEach { try { it.release() } catch (_: Exception) {} }
         }
     }
-    private fun export(src: File, name: String): Int {
+    private fun export(src: File, name: String, stem: String): Map<String, Any> {
         require(Build.VERSION.SDK_INT >= 29) { "需要 Android 10 或更高版本" }
         require(src.isDirectory)
-        val clean = name.replace(Regex("[/\\\\:*?\"<>|]"), "_").take(75).ifBlank { "video" }
+        val clean = name.split("/").filter { it.isNotBlank() && it != "." && it != ".." }.take(7).joinToString("/") { it.replace(Regex("[/\\\\:*?\"<>|]"), "_").take(75) }.ifBlank { "video" }
         val folder = "${Environment.DIRECTORY_DOWNLOADS}/DanmaSnag/${clean}_${System.currentTimeMillis()}"
         val inserted = mutableListOf<Uri>()
         try {
-            src.walkTopDown().filter { it.isFile && !it.name.endsWith(".part") && !it.name.endsWith(".resume.json") }.forEach { file ->
+            src.walkTopDown().filter { it.isFile && !it.name.startsWith(".") && !it.name.endsWith(".part") && !it.name.endsWith(".resume.json") }.forEach { file ->
                 require(file.canonicalPath.startsWith(src.canonicalPath + File.separator))
                 val rel = file.relativeTo(src).parent?.let { "/$it" } ?: ""
                 val mime = when (file.extension.lowercase()) {
                     "mp4" -> "video/mp4"
+                    "flv" -> "video/x-flv"
                     "m4a" -> "audio/mp4"
                     "jpg", "jpeg" -> "image/jpeg"
                     "json" -> "application/json"
@@ -115,7 +116,12 @@ class MainActivity : FlutterActivity() {
                     else -> "application/octet-stream"
                 }
                 val values = ContentValues().apply {
-                    put(MediaStore.Downloads.DISPLAY_NAME, file.name)
+                    val display = if (file.parentFile == src) when (file.nameWithoutExtension) {
+                        "video", "audio" -> "$stem.${file.extension}"
+                        "cover", "danmaku", "info" -> "$stem.${file.name}"
+                        else -> file.name
+                    } else file.name
+                    put(MediaStore.Downloads.DISPLAY_NAME, display)
                     put(MediaStore.Downloads.MIME_TYPE, mime)
                     put(MediaStore.Downloads.RELATIVE_PATH, folder + rel)
                     put(MediaStore.Downloads.IS_PENDING, 1)
@@ -125,7 +131,7 @@ class MainActivity : FlutterActivity() {
                 contentResolver.openOutputStream(uri)?.use { output -> file.inputStream().use { it.copyTo(output) } } ?: error("无法写入文件")
                 contentResolver.update(uri, ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }, null, null)
             }
-            return inserted.size
+            return mapOf("path" to folder, "count" to inserted.size)
         } catch(e: Exception) {
             inserted.forEach { try { contentResolver.delete(it, null, null) } catch (_: Exception) {} }
             throw e

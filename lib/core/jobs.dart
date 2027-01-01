@@ -5,6 +5,8 @@ import 'dart:io';
 import 'dart:math';
 
 import 'package:dio/dio.dart';
+import 'package:ffmpeg_kit_flutter_new_min/ffmpeg_kit.dart';
+import 'package:ffmpeg_kit_flutter_new_min/return_code.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:path/path.dart' as path;
@@ -12,6 +14,8 @@ import 'package:path/path.dart' as path;
 import 'bili_api.dart';
 import 'formats.dart';
 import 'models.dart';
+import 'preferences.dart';
+import 'export.dart';
 import 'transfer.dart';
 
 class Job {
@@ -24,6 +28,8 @@ class Job {
       downloadDanmaku,
       downloadSubtitles,
       downloadCover;
+  final Map<String, dynamic> preferences;
+  String resolvedQuality, resolvedCodec, resolvedAudio, exportedPath;
   String state, stage;
   double progress;
   List<String> errors;
@@ -37,6 +43,11 @@ class Job {
     required this.downloadDanmaku,
     required this.downloadSubtitles,
     required this.downloadCover,
+    this.preferences = const {},
+    this.resolvedQuality = '',
+    this.resolvedCodec = '',
+    this.resolvedAudio = '',
+    this.exportedPath = '',
     this.state = 'queued',
     this.stage = '',
     this.progress = 0,
@@ -52,6 +63,11 @@ class Job {
     downloadDanmaku: j['downloadDanmaku'] == true,
     downloadSubtitles: j['downloadSubtitles'] == true,
     downloadCover: j['downloadCover'] == true,
+    preferences: Map<String, dynamic>.from(j['preferences'] as Map? ?? {}),
+    resolvedQuality: j['resolvedQuality']?.toString() ?? '',
+    resolvedCodec: j['resolvedCodec']?.toString() ?? '',
+    resolvedAudio: j['resolvedAudio']?.toString() ?? '',
+    exportedPath: j['exportedPath']?.toString() ?? '',
     state: j['state'] == 'running' ? 'paused' : j['state'],
     stage: j['stage'] ?? '',
     progress: (j['progress'] as num?)?.toDouble() ?? 0,
@@ -67,6 +83,11 @@ class Job {
     'downloadDanmaku': downloadDanmaku,
     'downloadSubtitles': downloadSubtitles,
     'downloadCover': downloadCover,
+    'preferences': preferences,
+    'resolvedQuality': resolvedQuality,
+    'resolvedCodec': resolvedCodec,
+    'resolvedAudio': resolvedAudio,
+    'exportedPath': exportedPath,
     'state': state,
     'stage': stage,
     'progress': progress,
@@ -82,18 +103,20 @@ abstract interface class MediaMuxer {
 
 class NativeMuxer implements MediaMuxer {
   static const channel = MethodChannel('io.danmasnag/media');
-  @override
-  Future<void> mux(File video, File? audio, File output) async {
-    if (audio == null) {
-      await video.copy(output.path);
-      return;
-    }
+  static Future<void> ffmpeg(List<String> args, File output) async {
+    final full = [
+      '-hide_banner',
+      '-loglevel',
+      'error',
+      '-nostdin',
+      '-y',
+      ...args,
+      output.path,
+    ];
     if (Platform.isAndroid) {
-      await channel.invokeMethod<void>('mux', {
-        'video': video.path,
-        'audio': audio.path,
-        'output': output.path,
-      });
+      final session = await FFmpegKit.executeWithArguments(full);
+      if (!ReturnCode.isSuccess(await session.getReturnCode()))
+        throw const ApiFailure('媒体封装失败，原始轨道已保留');
     } else {
       final bundled = path.join(
         path.dirname(Platform.resolvedExecutable),
@@ -102,30 +125,58 @@ class NativeMuxer implements MediaMuxer {
       final exe = Platform.isWindows && File(bundled).existsSync()
           ? bundled
           : 'ffmpeg';
-      final result = await Process.run(exe, [
-        '-hide_banner',
-        '-loglevel',
-        'error',
-        '-nostdin',
-        '-y',
-        '-i',
-        video.path,
-        '-i',
-        audio.path,
-        '-map',
-        '0:v:0',
-        '-map',
-        '1:a:0',
-        '-c',
-        'copy',
-        '-movflags',
-        '+faststart',
-        output.path,
-      ]);
-      if (result.exitCode != 0) throw const ApiFailure('音视频封装失败，原始轨道已保留');
+      final result = await Process.run(exe, full);
+      if (result.exitCode != 0) throw const ApiFailure('媒体封装失败，原始轨道已保留');
     }
     if (!await output.exists() || await output.length() == 0)
       throw const ApiFailure('封装未生成有效文件');
+  }
+
+  @override
+  Future<void> mux(File video, File? audio, File output) async {
+    await ffmpeg([
+      '-i',
+      video.path,
+      if (audio != null) ...['-i', audio.path],
+      '-map',
+      '0:v:0',
+      if (audio != null) ...['-map', '1:a:0'],
+      '-c',
+      'copy',
+      '-movflags',
+      '+faststart',
+    ], output);
+  }
+
+  static Future<void> legacy(List<File> files, File output) async {
+    final List<String> inputs;
+    if (files.length == 1) {
+      inputs = ['-i', files.first.path];
+    } else {
+      final listing = File(path.join(files.first.parent.path, 'concat.txt'));
+      await listing.writeAsString(
+        files.map((f) => "file '${path.basename(f.path)}'").join('\n'),
+      );
+      inputs = ['-f', 'concat', '-safe', '1', '-i', listing.path];
+    }
+    final base = [...inputs, '-map', '0:v:0', '-map', '0:a:0?'];
+    try {
+      await ffmpeg([...base, '-c', 'copy', '-movflags', '+faststart'], output);
+    } catch (_) {
+      // Legacy formats which cannot fit MP4 are transcoded using LGPL codecs.
+      if (await output.exists()) await output.delete();
+      await ffmpeg([
+        ...base,
+        '-c:v',
+        'mpeg4',
+        '-q:v',
+        '3',
+        '-c:a',
+        'aac',
+        '-movflags',
+        '+faststart',
+      ], output);
+    }
   }
 }
 
@@ -137,6 +188,8 @@ class JobQueue extends ChangeNotifier {
   CancelToken? _token;
   Job? _active;
   bool _disposed = false;
+  int completedBatch = 0;
+  final Set<String> _batch = {};
   Future<void> _saving = Future.value();
   JobQueue(this.root, this.api, this.muxer);
   Directory jobDir(Job j) => Directory(path.join(root.path, 'jobs', j.id));
@@ -173,7 +226,10 @@ class JobQueue extends ChangeNotifier {
   Future<void> add(List<Job> jobs) async {
     for (final job in jobs) {
       if (job.video.restricted) throw const ApiFailure('该视频未开放下载');
-      if (!items.any((j) => j.id == job.id)) items.add(job);
+      if (!items.any((j) => j.id == job.id)) {
+        items.add(job);
+        _batch.add(job.id);
+      }
     }
     await persist();
     _notify();
@@ -194,6 +250,7 @@ class JobQueue extends ChangeNotifier {
   Future<void> retry(Job j) async {
     if (j == _active || j.state == 'running') return;
     j.state = 'queued';
+    _batch.add(j.id);
     j.errors = [];
     await persist();
     _notify();
@@ -222,6 +279,18 @@ class JobQueue extends ChangeNotifier {
       await persist();
       _notify();
       await _run(j, _token!);
+      if (j.state == 'running' &&
+          j.errors.isEmpty &&
+          j.preferences['defaultDirectory'] == true &&
+          j.exportedPath.isEmpty) {
+        j.stage = '导出文件';
+        _notify();
+        try {
+          j.exportedPath = await exportJob(j, outputDir(j), j.preferences);
+        } catch (e) {
+          j.errors.add('导出：${_cleanError(e)}');
+        }
+      }
       if (j.state == 'running') j.state = j.errors.isEmpty ? 'done' : 'partial';
     } catch (e) {
       if (j.state != 'paused') {
@@ -235,6 +304,13 @@ class JobQueue extends ChangeNotifier {
       try {
         await persist();
       } finally {
+        if (_batch.isNotEmpty &&
+            !items.any((j) => j.state == 'queued' || j.state == 'running')) {
+          final group = items.where((j) => _batch.contains(j.id)).toList();
+          if (group.isNotEmpty && group.every((j) => j.state == 'done'))
+            completedBatch++;
+          _batch.clear();
+        }
         _notify();
         unawaited(_pump());
       }
@@ -280,40 +356,106 @@ class JobQueue extends ChangeNotifier {
       steps['音视频'] = () async {
         final target = File(path.join(out.path, 'video.mp4')),
             audioOut = File(path.join(out.path, 'audio.m4a'));
-        if ((!j.downloadVideo || await target.exists()) &&
+        if ((!j.downloadVideo ||
+                await target.exists() ||
+                await File(path.join(out.path, '.legacy-done')).exists()) &&
             (!j.downloadAudio || await audioOut.exists()))
           return;
-        final plan = await api.media(j.video, j.part, token: token);
-        check();
-        final v = plan.chooseVideo(j.height), a = plan.audio;
-        if (j.downloadVideo && v == null) {
-          if (plan.segments.length == 1 && plan.format.contains('mp4')) {
-            await transfer.fetch(
-              plan.segments.single,
-              target,
-              token,
-              update,
-              assetKey: '${j.part.cid}-legacy',
-            );
-            if (j.downloadAudio) throw const ApiFailure('这条资源没有独立音轨');
-            return;
-          }
-          throw const ApiFailure('暂无兼容的 H.264 视频轨道');
-        }
-        if (a == null) throw const ApiFailure('暂无可用 AAC 音轨');
-        final af = File(path.join(tmp.path, 'a_${a.id}.m4s'));
-        await transfer.fetch(
-          a.url,
-          af,
-          token,
-          (p) => update(p == null ? null : p * (j.downloadVideo ? 0.2 : 1)),
-          assetKey: '${j.part.cid}/a/${a.id}',
+        final plan = await api.media(
+          j.video,
+          j.part,
+          token: token,
+          height: j.height,
         );
         check();
-        if (j.downloadAudio && !await audioOut.exists())
-          await af.copy(audioOut.path);
-        if (j.downloadVideo) {
-          final vf = File(path.join(tmp.path, 'v_${v!.id}_${v.height}.m4s'));
+        final v = plan.chooseVideo(
+              j.height,
+              codec: j.preferences['codec']?.toString() ?? 'avc',
+              supported: const {'avc', 'hevc', 'av1'},
+            ),
+            a = plan.chooseAudio(
+              (j.preferences['audioQuality'] as int?) ?? 30280,
+            );
+        j.resolvedQuality = v == null ? '' : qualityLabel(v.height);
+        j.resolvedCodec = v == null ? '' : codecLabel(v.family);
+        j.resolvedAudio = a == null
+            ? ''
+            : (audioQualities[a.id]?.split(' · ').first ?? 'AAC');
+        if (j.downloadVideo && v == null) {
+          if (plan.segments.isEmpty) throw const ApiFailure('暂无兼容的视频轨道');
+          final isFlv = plan.format.toLowerCase().contains('flv');
+          final ext = isFlv ? 'flv' : 'mp4';
+          final segments = <File>[];
+          for (var i = 0; i < plan.segments.length; i++) {
+            check();
+            final f = File(path.join(tmp.path, 'segment_${i + 1}.$ext'));
+            await transfer.fetch(
+              plan.segments[i],
+              f,
+              token,
+              (v) => update(
+                v == null ? null : (i + v) / plan.segments.length * .8,
+              ),
+              assetKey: '${j.part.cid}/legacy/$i/$ext',
+            );
+            segments.add(f);
+          }
+          check();
+          if (isFlv && j.preferences['convertFlv'] != true) {
+            for (var i = 0; i < segments.length; i++)
+              await segments[i].copy(
+                path.join(
+                  out.path,
+                  segments.length == 1 ? 'video.flv' : 'video_${i + 1}.flv',
+                ),
+              );
+            await File(
+              path.join(out.path, '.legacy-done'),
+            ).writeAsString('done');
+          } else {
+            final staging = File(path.join(tmp.path, 'legacy.mp4'));
+            if (segments.length == 1 && !isFlv)
+              await segments.first.copy(staging.path);
+            else {
+              try {
+                await NativeMuxer.legacy(segments, staging);
+              } catch (_) {
+                for (var i = 0; i < segments.length; i++)
+                  await segments[i].copy(
+                    path.join(out.path, '原始分段_${i + 1}.$ext'),
+                  );
+                rethrow;
+              }
+            }
+            check();
+            await staging.rename(target.path);
+            for (var i = 0; i < segments.length; i++) {
+              final raw = File(path.join(out.path, '原始分段_${i + 1}.$ext'));
+              if (await raw.exists()) await raw.delete();
+            }
+          }
+          if (j.downloadAudio) throw const ApiFailure('这条资源没有独立音轨');
+          return;
+        }
+        if (a == null && j.downloadAudio) throw const ApiFailure('暂无可用 AAC 音轨');
+        File? af;
+        if (a != null) {
+          af = File(path.join(tmp.path, 'a_${a.id}.m4s'));
+          await transfer.fetch(
+            a.url,
+            af,
+            token,
+            (p) => update(p == null ? null : p * (j.downloadVideo ? 0.2 : 1)),
+            assetKey: '${j.part.cid}/a/${a.id}',
+          );
+          check();
+          if (j.downloadAudio && !await audioOut.exists())
+            await af.copy(audioOut.path);
+        }
+        if (j.downloadVideo && !await target.exists()) {
+          final vf = File(
+            path.join(tmp.path, 'v_${v!.id}_${v.height}_${v.family}.m4s'),
+          );
           await transfer.fetch(
             v.url,
             vf,
@@ -423,11 +565,18 @@ class JobQueue extends ChangeNotifier {
         'video': j.video.toJson(),
         'part': j.part.toJson(),
         'errors': j.errors,
+        'quality': j.resolvedQuality,
+        'codec': j.resolvedCodec,
+        'audioQuality': j.resolvedAudio,
         'savedAt': DateTime.now().toIso8601String(),
       }),
       flush: true,
     );
-    if (j.errors.isNotEmpty && j.errors.length == steps.length)
+    if (j.errors.isNotEmpty &&
+        j.errors.length == steps.length &&
+        !await out.list().any(
+          (f) => f is File && path.basename(f.path).startsWith('原始分段_'),
+        ))
       throw const ApiFailure('各项任务均未完成，可重试');
     if (j.errors.isEmpty && await tmp.exists())
       await tmp.delete(recursive: true);

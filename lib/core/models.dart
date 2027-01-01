@@ -21,6 +21,8 @@ class Part {
 class VideoInfo {
   final String bvid, title, author, description, cover;
   final int aid;
+  final int authorId, pubdate;
+  final String category, chapter;
   final List<Part> parts;
   final bool restricted;
   const VideoInfo({
@@ -32,6 +34,10 @@ class VideoInfo {
     required this.cover,
     required this.parts,
     required this.restricted,
+    this.authorId = 0,
+    this.pubdate = 0,
+    this.category = "",
+    this.chapter = "",
   });
   factory VideoInfo.fromJson(Map<String, dynamic> j) {
     final rights = j['rights'] as Map? ?? {};
@@ -42,6 +48,10 @@ class VideoInfo {
       author: (j['owner'] as Map?)?['name']?.toString() ?? '',
       description: j['desc']?.toString() ?? '',
       cover: j['pic']?.toString() ?? '',
+      authorId: ((j['owner'] as Map?)?['mid'] as num?)?.toInt() ?? 0,
+      pubdate: (j['pubdate'] as num?)?.toInt() ?? 0,
+      category: j['tname']?.toString() ?? '',
+      chapter: (j['ugc_season'] as Map?)?['title']?.toString() ?? '',
       parts: (j['pages'] as List? ?? [])
           .map((e) => Part.fromJson(Map<String, dynamic>.from(e as Map)))
           .toList(),
@@ -63,6 +73,10 @@ class VideoInfo {
         .map((e) => Part.fromJson(Map<String, dynamic>.from(e as Map)))
         .toList(),
     restricted: j['restricted'] == true,
+    authorId: (j['authorId'] as num?)?.toInt() ?? 0,
+    pubdate: (j['pubdate'] as num?)?.toInt() ?? 0,
+    category: j['category']?.toString() ?? '',
+    chapter: j['chapter']?.toString() ?? '',
   );
   Map<String, dynamic> toJson() => {
     'bvid': bvid,
@@ -73,6 +87,10 @@ class VideoInfo {
     'cover': cover,
     'parts': parts.map((p) => p.toJson()).toList(),
     'restricted': restricted,
+    'authorId': authorId,
+    'pubdate': pubdate,
+    'category': category,
+    'chapter': chapter,
   };
 }
 
@@ -108,7 +126,14 @@ class Track {
     ].any((v) => v != null && v != 0 && v != false && v != '0'),
   );
   String get label => '${height}p · ${codec.split('.').first}';
-  bool get compatibleVideo => codec.startsWith('avc1') && !drm;
+  String get family => codec.startsWith('avc')
+      ? 'avc'
+      : codec.startsWith('hev') || codec.startsWith('hvc')
+      ? 'hevc'
+      : codec.startsWith('av01')
+      ? 'av1'
+      : '';
+  bool get compatibleVideo => family.isNotEmpty && !drm;
   bool get compatibleAudio => codec.startsWith('mp4a') && !drm;
 }
 
@@ -147,19 +172,49 @@ class MediaPlan {
       j['format']?.toString() ?? '',
     );
   }
-  List<Track> get h264 =>
-      videos.where((t) => t.compatibleVideo).toList()
-        ..sort((a, b) => b.height.compareTo(a.height));
-  Track? chooseVideo(int maxHeight) {
-    final all = h264.where((t) => t.height <= maxHeight).toList();
+  // Prefer actual quality first, then the selected codec; fall back to supported tracks.
+  // Selection order follows PiliPlus VideoUtils.findTargetVideo/findTargetAudio.
+  Track? chooseVideo(
+    int maxHeight, {
+    String codec = 'avc',
+    Set<String> supported = const {'avc'},
+  }) {
+    final all =
+        videos
+            .where(
+              (t) =>
+                  t.compatibleVideo &&
+                  supported.contains(t.family) &&
+                  t.height <= maxHeight,
+            )
+            .toList()
+          ..sort((a, b) {
+            final quality = b.height.compareTo(a.height);
+            if (quality != 0) return quality;
+            final preferred = (b.family == codec ? 1 : 0).compareTo(
+              a.family == codec ? 1 : 0,
+            );
+            if (preferred != 0) return preferred;
+            return b.bandwidth.compareTo(a.bandwidth);
+          });
     return all.isEmpty ? null : all.first;
   }
 
-  Track? get audio {
+  Track? chooseAudio(int preferred) {
     final all = audios.where((t) => t.compatibleAudio).toList()
       ..sort((a, b) => b.bandwidth.compareTo(a.bandwidth));
-    return all.isEmpty ? null : all.first;
+    for (final t in all) {
+      if (t.id == preferred) return t;
+    }
+    final lower = all.where((t) => t.id <= preferred).toList();
+    return lower.isNotEmpty
+        ? lower.first
+        : all.isEmpty
+        ? null
+        : all.last;
   }
+
+  Track? get audio => chooseAudio(30280);
 }
 
 class SubtitleTrack {

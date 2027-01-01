@@ -4,3 +4,5 @@ DanmaSnag 的请求签名、视频资源模型、字幕转换、弹幕分段与�
 相关源文件：lib/http/video.dart、lib/http/download.dart、lib/utils/wbi_sign.dart、lib/utils/id_utils.dart、lib/models/video/play/url.dart、lib/utils/subtitle_utils.dart、lib/utils/danmaku_utils.dart、lib/services/download/download_manager.dart。
 
 本项目 GPL-3.0-only。新实现包括独立的任务记录、附件导出、Android MediaMuxer、Windows FFmpeg 封装适配和 Flutter UI。使用的第三方 Flutter/Dart 依赖各遵循其许可证。Windows 发行包如随附 FFmpeg，原二进制许可证及对应源码获取方式随包提供。
+
+Android 的 FFmpegKit minimal 2.1.0 / FFmpeg 7.1.1（LGPL-3.0）：对应源码及构建说明见 https://github.com/sk3llo/ffmpeg_kit_flutter 和 https://ffmpeg.org/releases/ 。未引入 GPL 编码器；仅用于本地资源重新封装。动态配色使用 Flutter dynamic_color。

@@ -85,6 +85,12 @@ jobs:
           & "$out/ffmpeg.exe" -hide_banner -loglevel error -y -i fixture-v.mp4 -i fixture-a.m4a -map 0:v:0 -map 1:a:0 -c copy fixture-out.mp4
           if ($LASTEXITCODE -ne 0) { throw "Mux fixture failed" }
           & "$out/ffprobe.exe" -v error -show_entries stream=codec_type -of csv=p=0 fixture-out.mp4
+          # Exercise legacy local FLV-to-MP4 remux using synthetic media.
+          & "$out/ffmpeg.exe" -hide_banner -loglevel error -y -f lavfi -i "color=c=blue:s=160x90:r=10:d=1" -an -c:v flv fixture.flv
+          if ($LASTEXITCODE -ne 0) { throw "FLV fixture failed" }
+          & "$out/ffmpeg.exe" -hide_banner -loglevel error -y -i fixture.flv -c:v mpeg4 -q:v 3 -movflags +faststart fixture-flv.mp4
+          if ($LASTEXITCODE -ne 0) { throw "FLV conversion failed" }
+          & "$out/ffprobe.exe" -v error -show_entries stream=codec_type -of csv=p=0 fixture-flv.mp4
           New-Item artifacts -ItemType Directory -Force | Out-Null
           Compress-Archive -Path "$out/*" -DestinationPath artifacts/DanmaSnag-Windows-x64.zip -CompressionLevel Optimal
       - uses: actions/upload-artifact@v4
@@ -114,4 +120,4 @@ jobs:
           if gh release view "v$version" >/dev/null 2>&1; then
             echo "Release v$version already exists"; exit 1
           fi
-          gh release create "v$version" dist/* --target "$GITHUB_SHA" --title "DanmaSnag v$version" --notes "Windows x64 便携版与 Android ABI 分包。APK 为测试签名，仅供新装。自动化测试及构建通过；真实设备和 B 站授权下载端到端流程尚待验证。"
+          gh release create "v$version" dist/* --target "$GITHUB_SHA" --title "DanmaSnag v$version" --notes "Material 3 设置、系统动态配色、编码/画质/音质偏好、前台剪贴板监听、分P预解析、默认下载内容/目录、命名模板、FLV 转换和成功队列完成动作。Windows x64 与 Android ABI 分包；APK 为测试签名，仅供新装。真实设备及授权资源端到端流程待验证。"

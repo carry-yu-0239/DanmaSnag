@@ -113,7 +113,7 @@ class BiliApi {
               followRedirects: false,
               headers: {
                 'User-Agent':
-                    'DanmaSnag/0.1 (+https://github.com/carry-yu-0239/DanmaSnag)',
+                    'DanmaSnag/0.2 (+https://github.com/carry-yu-0239/DanmaSnag)',
                 'Referer': 'https://www.bilibili.com/',
               },
             ),
@@ -202,15 +202,28 @@ class BiliApi {
     return VideoInfo.fromJson(j);
   }
 
-  Future<MediaPlan> media(VideoInfo v, Part p, {CancelToken? token}) async {
+  Future<MediaPlan> media(
+    VideoInfo v,
+    Part p, {
+    CancelToken? token,
+    int height = 1080,
+  }) async {
     if (v.restricted) throw const ApiFailure('该视频未开放下载');
     final j = await _json(
       '/x/player/wbi/playurl',
       {
         'bvid': v.bvid,
         'cid': p.cid,
-        'qn': 80,
-        'fnval': 16,
+        'qn': switch (height) {
+          2160 => 120,
+          1440 => 120,
+          1080 => 80,
+          720 => 64,
+          480 => 32,
+          _ => 16,
+        },
+        'fnval':
+            4048, // PiliPlus advertises supported media formats; authorization still applies.
         'fnver': 0,
         'fourk': 1,
       },
