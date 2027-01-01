@@ -175,6 +175,7 @@ class BiliAccount extends ChangeNotifier {
     if (u == null ||
         u.scheme != 'https' ||
         u.userInfo.isNotEmpty ||
+        (u.hasPort && u.port != 443) ||
         (u.host != 'bilibili.com' && !u.host.endsWith('.bilibili.com')) ||
         key.isEmpty)
       throw const AccountFailure('扫码链接无效，请刷新');

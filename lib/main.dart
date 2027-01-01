@@ -225,7 +225,10 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
       final v = (await Clipboard.getData(Clipboard.kTextPlain))?.text?.trim();
       if (!mounted || v == null || v == lastClipboard) return;
       lastClipboard = v;
-      if (!validInput(v) || v == input.text.trim()) return;
+      if (!validInput(v) ||
+          RegExp(r'^\d+$').hasMatch(v) ||
+          v == input.text.trim())
+        return;
       // Clipboard text is never sent unless recognized as a Bilibili reference.
       input.text = v;
       if (prefs.get<bool>('autoParse')) await inspect();
@@ -328,7 +331,9 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     } catch (e) {
       if (!mounted) return;
       setState(
-        () => error = e is ApiFailure
+        () => error = request?.isCancelled == true
+            ? '已取消解析'
+            : e is ApiFailure
             ? e.message
             : e is DioException && e.response != null
             ? 'B 站请求失败（HTTP ${e.response?.statusCode}）'
@@ -342,7 +347,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
   Future<void> preflight(VideoInfo v, List<Part> parts) async {
     if (!(video || audio)) return;
     for (final part in parts) {
-      if (!mounted) break;
+      if (!mounted || request?.isCancelled == true) break;
       try {
         final plan = await widget.api.media(
           v,
@@ -354,6 +359,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
         plans[part.cid] = plan;
         setState(() => parsed[part.cid] = planLabel(plan));
       } catch (e) {
+        if (request?.isCancelled == true) break;
         if (mounted) setState(() => parsed[part.cid] = '暂无法解析资源，可重试');
       }
     }
@@ -361,6 +367,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
 
   Future<void> maybeAutoDownload(VideoInfo v) async {
     if (!mounted ||
+        request?.isCancelled == true ||
         !prefs.get<bool>('autoDownload') ||
         v.restricted ||
         selected.isEmpty ||
@@ -718,6 +725,15 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                     ),
                   ),
                 ),
+                if (loading)
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: TextButton.icon(
+                      onPressed: () => request?.cancel(),
+                      icon: const Icon(Icons.close),
+                      label: const Text('取消解析'),
+                    ),
+                  ),
                 if (error != null) ...[
                   const SizedBox(height: 14),
                   Text(error!, style: TextStyle(color: scheme.error)),

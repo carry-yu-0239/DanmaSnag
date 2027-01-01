@@ -19,88 +19,11 @@ class AccountCard extends StatelessWidget {
   }
 
   Future<void> cookie(BuildContext context) async {
-    final controller = TextEditingController();
-    String? error;
-    var busy = false, hidden = true;
     await showDialog<void>(
       context: context,
       barrierDismissible: false,
-      builder: (context) => StatefulBuilder(
-        builder: (context, setState) => AlertDialog(
-          title: const Text('导入本人登录 Cookie'),
-          content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text('从本人已登录的 B 站浏览器会话复制 Cookie。在本机安全存储中保存，退出登录时清除。'),
-                const SizedBox(height: 16),
-                TextField(
-                  controller: controller,
-                  obscureText: hidden,
-                  autocorrect: false,
-                  enableSuggestions: false,
-                  enabled: !busy,
-                  decoration: InputDecoration(
-                    labelText: 'Cookie',
-                    hintText: 'SESSDATA=…; bili_jct=…',
-                    suffixIcon: IconButton(
-                      onPressed: () => setState(() => hidden = !hidden),
-                      icon: Icon(
-                        hidden ? Icons.visibility_off : Icons.visibility,
-                      ),
-                    ),
-                  ),
-                ),
-                if (error != null)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 12),
-                    child: Text(
-                      error!,
-                      style: TextStyle(
-                        color: Theme.of(context).colorScheme.error,
-                      ),
-                    ),
-                  ),
-              ],
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: busy ? null : () => Navigator.pop(context),
-              child: const Text('取消'),
-            ),
-            FilledButton(
-              onPressed: busy
-                  ? null
-                  : () async {
-                      setState(() {
-                        busy = true;
-                        error = null;
-                      });
-                      try {
-                        await account.importCookie(controller.text);
-                        controller.clear();
-                        if (context.mounted) Navigator.pop(context);
-                      } catch (e) {
-                        if (context.mounted)
-                          setState(
-                            () => error = e is AccountFailure
-                                ? e.message
-                                : '验证失败，请检查网络或登录凭证',
-                          );
-                      } finally {
-                        if (context.mounted) setState(() => busy = false);
-                      }
-                    },
-              child: Text(busy ? '验证中…' : '验证并登录'),
-            ),
-          ],
-        ),
-      ),
+      builder: (c) => _CookieDialog(account: account),
     );
-    controller.clear();
-    controller.dispose();
   }
 
   @override
@@ -240,6 +163,96 @@ class AccountCard extends StatelessWidget {
         ),
       );
     },
+  );
+}
+
+class _CookieDialog extends StatefulWidget {
+  final BiliAccount account;
+  const _CookieDialog({required this.account});
+  @override
+  State<_CookieDialog> createState() => _CookieDialogState();
+}
+
+class _CookieDialogState extends State<_CookieDialog> {
+  final controller = TextEditingController();
+  String? error;
+  bool busy = false, hidden = true;
+  @override
+  void dispose() {
+    controller.clear();
+    controller.dispose();
+    super.dispose();
+  }
+
+  Future<void> submit() async {
+    setState(() {
+      busy = true;
+      error = null;
+    });
+    try {
+      await widget.account.importCookie(controller.text);
+      if (!mounted) return;
+      controller.clear();
+      setState(() => busy = false);
+      Navigator.pop(context);
+    } catch (e) {
+      if (mounted)
+        setState(() {
+          error = e is AccountFailure ? e.message : '验证失败，请检查网络或登录凭证';
+          busy = false;
+        });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => PopScope(
+    canPop: !busy,
+    child: AlertDialog(
+      title: const Text('导入本人登录 Cookie'),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text('从本人已登录的 B 站浏览器会话复制 Cookie。在本机安全存储中保存，退出登录时清除。'),
+            const SizedBox(height: 16),
+            TextField(
+              controller: controller,
+              obscureText: hidden,
+              autocorrect: false,
+              enableSuggestions: false,
+              enabled: !busy,
+              decoration: InputDecoration(
+                labelText: 'Cookie',
+                hintText: 'SESSDATA=…; bili_jct=…',
+                suffixIcon: IconButton(
+                  onPressed: () => setState(() => hidden = !hidden),
+                  icon: Icon(hidden ? Icons.visibility_off : Icons.visibility),
+                ),
+              ),
+            ),
+            if (error != null)
+              Padding(
+                padding: const EdgeInsets.only(top: 12),
+                child: Text(
+                  error!,
+                  style: TextStyle(color: Theme.of(context).colorScheme.error),
+                ),
+              ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: busy ? null : () => Navigator.pop(context),
+          child: const Text('取消'),
+        ),
+        FilledButton(
+          onPressed: busy ? null : submit,
+          child: Text(busy ? '验证中…' : '验证并登录'),
+        ),
+      ],
+    ),
   );
 }
 
