@@ -20,6 +20,8 @@ jobs:
           cache: true
       - run: python tool/scaffold.py
       - run: flutter pub get
+      - name: Confirm Android stable path provider
+        run: flutter pub deps --style=compact | grep 'path_provider_android 2.2.23'
       - run: dart format --output=none --set-exit-if-changed lib test
       - run: flutter analyze --no-fatal-infos
       - name: Ensure local synthetic media test tools
@@ -54,6 +56,38 @@ jobs:
           name: android
           path: artifacts/*.apk
           if-no-files-found: error
+  android-smoke:
+    needs: android
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: android
+          path: artifacts
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Android 16 release APK cold-start smoke
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
+        with:
+          api-level: 36
+          target: google_apis
+          arch: x86_64
+          profile: pixel_7
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
+          script: bash tool/android_startup_smoke.sh
+      - name: Save startup log and UI evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-startup-evidence
+          path: startup-evidence/
+          if-no-files-found: warn
   windows:
     needs: verify
     runs-on: windows-2022
@@ -103,7 +137,7 @@ jobs:
           path: artifacts/*.zip
           if-no-files-found: error
   release:
-    needs: [verify, android, windows]
+    needs: [verify, android, android-smoke, windows]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -112,6 +146,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           path: dist
+          pattern: "{android,windows}"
           merge-multiple: true
       - name: Publish release
         env:
@@ -124,4 +159,4 @@ jobs:
           if gh release view "v$version" >/dev/null 2>&1; then
             echo "Release v$version already exists"; exit 1
           fi
-          gh release create "v$version" dist/* --target "$GITHUB_SHA" --title "DanmaSnag v$version" --notes "B 站官方扫码及 Cookie 登录、系统安全存储与登录权限校验；Material 3 设置、用户指定图标、动态配色、编码/画质/音质偏好、剪贴板监听、分P预解析、默认下载内容/目录、命名模板、FLV 转换及队列完成动作。Windows x64 与 Android ABI 分包；APK 为测试签名，仅供新装。真实设备及授权资源端到端流程待验证。"
+          gh release create "v$version" dist/* --target "$GITHUB_SHA" --title "DanmaSnag v$version" --notes "Android 启动闪退修复：使用稳定平台通道获取应用数据目录，通过 Android 16 模拟器 release APK 冷启动验证。B 站官方扫码及 Cookie 登录、系统安全存储与登录权限校验；Material 3 设置、用户指定图标、动态配色、编码/画质/音质偏好、剪贴板监听、分P预解析、默认下载内容/目录、命名模板、FLV 转换及队列完成动作。Windows x64 与 Android ABI 分包；APK 为测试签名，仅供新装。真实设备及授权资源端到端流程待验证。"

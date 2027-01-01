@@ -9,6 +9,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
+import android.util.Log
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -23,6 +24,11 @@ class MainActivity : FlutterActivity() {
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "io.danmasnag/media")
             .setMethodCallHandler { call, result ->
                 when (call.method) {
+                    "appSupportPath" -> result.success(filesDir.absolutePath)
+                    "startupReady" -> {
+                        Log.i("DanmaSnag", "DANMASNAG_UI_READY")
+                        result.success(null)
+                    }
                     "mux" -> worker.execute {
                         try {
                             merge(checkedFile(call.argument<String>("video")!!), checkedFile(call.argument<String>("audio")!!), checkedFile(call.argument<String>("output")!!))

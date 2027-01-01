@@ -20,7 +20,23 @@ import 'settings.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  final dir = await getApplicationSupportDirectory();
+  final Directory dir;
+  try {
+    if (Platform.isAndroid) {
+      final nativePath = await NativeMuxer.channel.invokeMethod<String>(
+        'appSupportPath',
+      );
+      if (nativePath == null || nativePath.isEmpty)
+        throw const FileSystemException('应用存储路径不可用');
+      dir = Directory(nativePath);
+    } else {
+      dir = await getApplicationSupportDirectory();
+    }
+  } catch (_) {
+    // Do not create an alternate temporary archive that hides the user's files.
+    runApp(const StartupFailureApp());
+    return;
+  }
   final api = BiliApi();
   final queue = JobQueue(
     Directory(p.join(dir.path, 'DanmaSnag')),
@@ -41,6 +57,53 @@ Future<void> main() async {
   }
   runApp(DanmaSnag(api: api, queue: queue, prefs: prefs, loadError: loadError));
   unawaited(api.account.restore());
+  if (Platform.isAndroid && loadError == null) {
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      try {
+        await NativeMuxer.channel.invokeMethod<void>('startupReady');
+      } catch (_) {}
+    });
+  }
+}
+
+class StartupFailureApp extends StatelessWidget {
+  const StartupFailureApp({super.key});
+  @override
+  Widget build(BuildContext context) => MaterialApp(
+    debugShowCheckedModeBanner: false,
+    theme: ThemeData(
+      useMaterial3: true,
+      colorSchemeSeed: const Color(0xff136638),
+    ),
+    home: Scaffold(
+      body: SafeArea(
+        child: Center(
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Icon(Icons.folder_off_outlined, size: 48),
+                const SizedBox(height: 16),
+                const Text(
+                  '无法读取应用存储',
+                  style: TextStyle(fontSize: 22, fontWeight: FontWeight.w600),
+                ),
+                const SizedBox(height: 8),
+                const Text('已有任务和文件不会被清除。请重试启动。', textAlign: TextAlign.center),
+                const SizedBox(height: 20),
+                FilledButton.icon(
+                  onPressed: () => main(),
+                  icon: const Icon(Icons.refresh),
+                  label: const Text('重试'),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
 }
 
 class DanmaSnag extends StatefulWidget {

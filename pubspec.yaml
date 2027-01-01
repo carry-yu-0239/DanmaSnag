@@ -1,7 +1,7 @@
 name: danmasnag
 description: Local video archive for Windows and Android.
 publish_to: none
-version: 0.3.1+5
+version: 0.3.2+6
 environment:
   sdk: '>=3.8.0 <4.0.0'
 dependencies:
@@ -14,7 +14,9 @@ dependencies:
   dio: ^5.9.1
   crypto: ^3.0.6
   path: ^1.9.1
-  path_provider: ^2.1.5
+  path_provider: 2.1.7
+  # 2.3.x uses Dart JNI; pin the method-channel implementation for Android startup.
+  path_provider_android: 2.2.23
   file_picker: ^10.3.0
 dev_dependencies:
   flutter_test:
