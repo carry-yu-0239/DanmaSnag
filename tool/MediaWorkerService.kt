@@ -8,6 +8,8 @@ import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.media.MediaMuxer
 import android.os.*
+import android.util.Log
+import java.util.concurrent.atomic.AtomicInteger
 import com.antonkarpenko.ffmpegkit.FFmpegKit
 import com.antonkarpenko.ffmpegkit.ReturnCode
 import java.io.File
@@ -17,6 +19,7 @@ import java.util.concurrent.Executors
 // Only this private secondary process loads native media engines.
 class MediaWorkerService : Service() {
     private val worker = Executors.newSingleThreadExecutor()
+    private val active = AtomicInteger(0)
     private val messenger = Messenger(Handler(Looper.getMainLooper()) { msg ->
         val type=msg.what
         val reply = msg.replyTo
@@ -24,6 +27,7 @@ class MediaWorkerService : Service() {
         val video = msg.data.getString("video")
         val audio = msg.data.getString("audio")
         val output = msg.data.getString("output")
+        active.incrementAndGet()
         worker.execute {
             val result = Message.obtain(null, 1)
             val response = Bundle()
@@ -54,19 +58,40 @@ class MediaWorkerService : Service() {
                 // Do not return native logs containing media URLs or local paths.
                 response.putString("error","媒体封装失败，原始轨道已保留 ("+t.javaClass.simpleName+")")
             }
+            active.decrementAndGet()
             result.data=response
             try { reply?.send(result) } catch(_:RemoteException) {}
         }
         true
     })
     override fun onBind(intent:Intent):IBinder=messenger.binder
+    // A native call may ignore interruption. When the last client times out or
+    // disappears, terminate only this private media process instead of leaving
+    // a stuck engine that would poison subsequent attempts.
+    override fun onUnbind(intent:Intent):Boolean {
+        if(active.get()>0){
+            Log.w("DanmaSnagMedia","Client disconnected during media work; restarting isolated worker")
+            android.os.Process.killProcess(android.os.Process.myPid())
+        }
+        return false
+    }
     override fun onDestroy(){worker.shutdownNow();super.onDestroy()}
     private fun runFfmpeg(args:List<String>) {
         require(args.size in 2..80)
         // All inputs and output must be app-private files. No remote protocols.
         for(i in args.indices)if(args[i]=="-i") { require(i+1<args.size);checkedFile(this,args[i+1]) }
         val out=checkedFile(this,args.last())
-        val session=FFmpegKit.executeWithArguments(args.toTypedArray())
+        // Bound FFmpeg decoder, encoder and filter threading; also avoid stdin
+        // interaction in app/background service processes.
+        val bounded = mutableListOf("-nostdin", "-filter_threads", "1", "-filter_complex_threads", "1")
+        for (i in 0 until args.lastIndex) {
+            if (args[i] == "-i") bounded.addAll(listOf("-threads","1"))
+            bounded.add(args[i])
+        }
+        bounded.addAll(listOf("-threads","1",args.last()))
+        Log.i("DanmaSnagMedia","FFmpeg start")
+        val session=FFmpegKit.executeWithArguments(bounded.toTypedArray())
+        Log.i("DanmaSnagMedia","FFmpeg end")
         require(ReturnCode.isSuccess(session.returnCode) && out.isFile && out.length()>0){"封装失败"}
     }
     companion object {

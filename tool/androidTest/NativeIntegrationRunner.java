@@ -165,7 +165,7 @@ public final class NativeIntegrationRunner extends Instrumentation {
             File flv = fixture(dir, "fixture.flv");
             File out = new File(dir, "converted.mp4");
             Bundle args = new Bundle();
-            args.putStringArrayList("args", new ArrayList<>(Arrays.asList("-hide_banner", "-loglevel", "error", "-y", "-i", flv.getPath(), "-map", "0:v:0", "-c:v", "mpeg4", "-q:v", "3", out.getPath())));
+            args.putStringArrayList("args", new ArrayList<>(Arrays.asList("-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-i", flv.getPath(), "-map", "0:v:0", "-c:v", "mpeg4", "-q:v", "3", out.getPath())));
             Bundle result = media(2, args);
             check(result.getBoolean("ok"), result.getString("error"));
             eq(Collections.singleton("video"), trackTypes(out));
