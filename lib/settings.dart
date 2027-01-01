@@ -4,10 +4,13 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'core/preferences.dart';
 import 'core/models.dart';
+import 'core/account.dart';
+import 'account_page.dart';
 
 class SettingsPage extends StatefulWidget {
   final Preferences prefs;
-  const SettingsPage({super.key, required this.prefs});
+  final BiliAccount account;
+  const SettingsPage({super.key, required this.prefs, required this.account});
   @override
   State<SettingsPage> createState() => _SettingsPageState();
 }
@@ -254,7 +257,9 @@ class _SettingsPageState extends State<SettingsPage> {
                     '下载、自动化与外观偏好',
                     style: TextStyle(color: cs.onSurfaceVariant),
                   ),
-                  const SizedBox(height: 26),
+                  const SizedBox(height: 22),
+                  AccountCard(account: widget.account),
+                  const SizedBox(height: 24),
                   section('下载行为', '自动处理链接和已完成的任务', [
                     choice(
                       'completion',
@@ -487,7 +492,7 @@ class _SettingsPageState extends State<SettingsPage> {
                   ]),
                   const SizedBox(height: 8),
                   Text(
-                    'DanmaSnag 0.2.1 · GPL-3.0',
+                    'DanmaSnag 0.3.0 · GPL-3.0',
                     style: Theme.of(context).textTheme.bodySmall,
                   ),
                 ],

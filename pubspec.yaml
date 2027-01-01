@@ -1,7 +1,7 @@
 name: danmasnag
 description: Local video archive for Windows and Android.
 publish_to: none
-version: 0.2.1+3
+version: 0.3.0+4
 environment:
   sdk: '>=3.8.0 <4.0.0'
 dependencies:
@@ -9,6 +9,8 @@ dependencies:
     sdk: flutter
   dynamic_color: ^1.8.1
   ffmpeg_kit_flutter_new_min: 2.1.0
+  flutter_secure_storage: ^10.0.0
+  qr_flutter: ^4.1.0
   dio: ^5.9.1
   crypto: ^3.0.6
   path: ^1.9.1

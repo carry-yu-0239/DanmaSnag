@@ -14,6 +14,7 @@ void main() {
     addTearDown(() async {
       queue.dispose();
       api.dio.close(force: true);
+      api.account.dispose();
       dir.deleteSync(recursive: true);
     });
     tester.view.devicePixelRatio = 1;
@@ -28,6 +29,7 @@ void main() {
     expect(find.text('还没有下载'), findsOneWidget);
     await tester.tap(find.byType(NavigationDestination).at(2));
     await tester.pumpAndSettle();
+    expect(find.text('扫码登录'), findsOneWidget);
     expect(find.text('下载完成后的动作'), findsOneWidget);
     expect(find.text('监听剪贴板'), findsOneWidget);
     tester.view.physicalSize = const Size(1200, 800);

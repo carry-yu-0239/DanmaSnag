@@ -6,6 +6,7 @@ import 'package:crypto/crypto.dart';
 import 'package:dio/dio.dart';
 
 import 'models.dart';
+import 'account.dart';
 
 class ApiFailure implements Exception {
   final String message;
@@ -101,10 +102,13 @@ bool trustedMedia(Uri u) {
 
 class BiliApi {
   final Dio dio;
+  final BiliAccount account;
+  int _keyGeneration = -1;
   String? _key;
   DateTime? _keyTime;
-  BiliApi({Dio? client})
-    : dio =
+  BiliApi({Dio? client, BiliAccount? account})
+    : account = account ?? BiliAccount(),
+      dio =
           client ??
           Dio(
             BaseOptions(
@@ -113,11 +117,25 @@ class BiliApi {
               followRedirects: false,
               headers: {
                 'User-Agent':
-                    'DanmaSnag/0.2 (+https://github.com/carry-yu-0239/DanmaSnag)',
+                    'DanmaSnag/0.3 (+https://github.com/carry-yu-0239/DanmaSnag)',
                 'Referer': 'https://www.bilibili.com/',
               },
             ),
+          ) {
+    dio.interceptors.add(
+      InterceptorsWrapper(
+        onRequest: (options, handler) {
+          options.headers.removeWhere(
+            (key, _) => key.toLowerCase() == 'cookie',
           );
+          final header = this.account.headerFor(options.uri);
+          if (header != null) options.headers['Cookie'] = header;
+          options.followRedirects = false;
+          handler.next(options);
+        },
+      ),
+    );
+  }
   Future<Map<String, dynamic>> _json(
     String path,
     Map<String, Object> params, {
@@ -140,6 +158,10 @@ class BiliApi {
         ? jsonDecode(response.data)
         : response.data;
     if (j is! Map) throw const ApiFailure('服务返回的数据格式不正确');
+    if (j['code'] == -101 && account.profile != null) {
+      await account.invalidate();
+      throw const ApiFailure('登录已失效，请重新登录');
+    }
     if (j['code'] != 0)
       throw ApiFailure('B 站：${j['message'] ?? '请求失败'}（${j['code']}）');
     if (j['data'] is! Map) throw const ApiFailure('没有可用的数据');
@@ -147,7 +169,8 @@ class BiliApi {
   }
 
   Future<String> _getKey(CancelToken? token) async {
-    if (_key != null &&
+    if (_keyGeneration == account.generation &&
+        _key != null &&
         _keyTime != null &&
         DateTime.now().difference(_keyTime!).inHours < 12)
       return _key!;
@@ -165,6 +188,7 @@ class BiliApi {
     if (raw.length < 59) throw const ApiFailure('公开接口参数异常');
     _key = String.fromCharCodes(_mixin.map(raw.codeUnitAt));
     _keyTime = DateTime.now();
+    _keyGeneration = account.generation;
     return _key!;
   }
 

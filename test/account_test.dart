@@ -1,0 +1,191 @@
+import 'package:danmasnag/core/account.dart';
+import 'package:danmasnag/core/bili_api.dart';
+import 'package:dio/dio.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+class MemoryStore implements CredentialStore {
+  String? value;
+  @override
+  Future<String?> read() async => value;
+  @override
+  Future<void> write(String value) async => this.value = value;
+  @override
+  Future<void> delete() async => value = null;
+}
+
+void main() {
+  test('cookie extraction rejects unknown keys and unsafe separators', () {
+    final c = loginCookies([
+      'SESSDATA=xyz%2C123; Path=/; Secure',
+      'bili_jct=test; HttpOnly',
+      'unsafe=secret',
+      'DedeUserID=42',
+    ], 'https://www.bilibili.com/?SESSDATA=ignored&DedeUserID__ckMd5=abcd');
+    expect(c, {
+      'SESSDATA': 'xyz%2C123',
+      'bili_jct': 'test',
+      'DedeUserID': '42',
+      'DedeUserID__ckMd5': 'abcd',
+    });
+    expect(parseCookies(['SESSDATA=abc\r\nInjected: true']), isEmpty);
+    expect(
+      loginCookies([], 'https://bilibili.com.evil.test/?SESSDATA=secret'),
+      isEmpty,
+    );
+    expect(officialAccountHost(Uri.parse('https://api.bilibili.com/x')), true);
+    expect(officialAccountHost(Uri.parse('https://a.bilivideo.com/x')), false);
+    expect(officialAccountHost(Uri.parse('http://api.bilibili.com/x')), false);
+  });
+  test(
+    'official QR phases, verified persistence, restore, logout and API host isolation',
+    () async {
+      final transport = Dio(), store = MemoryStore();
+      var polls = 0, revoked = false;
+      transport.interceptors.add(
+        InterceptorsWrapper(
+          onRequest: (o, h) {
+            if (o.path.contains('/qrcode/generate')) {
+              h.resolve(
+                Response(
+                  requestOptions: o,
+                  data: {
+                    'code': 0,
+                    'data': {
+                      'url': 'https://www.bilibili.com/h5/login?key=test',
+                      'qrcode_key': 'local-test',
+                    },
+                  },
+                ),
+              );
+              return;
+            }
+            if (o.path.contains('/qrcode/poll')) {
+              polls++;
+              h.resolve(
+                Response(
+                  requestOptions: o,
+                  data: {
+                    'code': 0,
+                    'data': {
+                      'code': switch (polls) {
+                        1 => 86101,
+                        2 => 86090,
+                        _ => 0,
+                      },
+                      'url': 'https://www.bilibili.com/',
+                    },
+                  },
+                  headers: Headers.fromMap({
+                    'set-cookie': [
+                      'SESSDATA=fictional; Secure',
+                      'DedeUserID=42; Secure',
+                      'bili_jct=fictionalcsrf; Secure',
+                    ],
+                  }),
+                ),
+              );
+              return;
+            }
+            if (o.path.contains('/nav')) {
+              expect(o.headers['Cookie'], contains('SESSDATA=fictional'));
+              h.resolve(
+                Response(
+                  requestOptions: o,
+                  data: {
+                    'code': 0,
+                    'data': {
+                      'isLogin': true,
+                      'uname': 'fixture',
+                      'mid': 42,
+                      'vipStatus': 1,
+                      'vipType': 2,
+                    },
+                  },
+                ),
+              );
+              return;
+            }
+            if (o.path.contains('/login/exit/v2')) {
+              revoked = true;
+              h.resolve(Response(requestOptions: o, data: {'code': 0}));
+              return;
+            }
+            h.reject(DioException(requestOptions: o));
+          },
+        ),
+      );
+      final account = BiliAccount(store: store, transport: transport);
+      final qr = await account.startQr();
+      expect((await account.pollQr(qr)).progress, QrProgress.waiting);
+      expect((await account.pollQr(qr)).progress, QrProgress.scanned);
+      final login = await account.pollQr(qr);
+      expect(login.progress, QrProgress.success);
+      await account.signIn(login.cookies);
+      expect(account.profile?.uid, 42);
+      expect(account.profile?.membership, '年度大会员');
+      expect(store.value, isNotNull);
+      final api = BiliApi(account: account);
+      api.dio.interceptors.add(
+        InterceptorsWrapper(
+          onRequest: (o, h) {
+            if (officialAccountHost(o.uri)) {
+              expect(o.headers['Cookie'], contains('SESSDATA=fictional'));
+            } else {
+              expect(
+                o.headers.keys.any((k) => k.toLowerCase() == 'cookie'),
+                false,
+              );
+            }
+            expect(o.followRedirects, false);
+            h.resolve(Response(requestOptions: o, data: {}));
+          },
+        ),
+      );
+      await api.dio.get('https://api.bilibili.com/x/web-interface/nav');
+      await api.dio.get(
+        'https://a.bilivideo.com/fixture',
+        options: Options(
+          headers: {'Cookie': 'should-not-leak'},
+          followRedirects: true,
+        ),
+      );
+      final second = BiliAccount(store: store, transport: transport);
+      await second.restore();
+      expect(second.profile?.uid, 42);
+      await second.signOut();
+      expect(revoked, true);
+      expect(store.value, isNull);
+      expect(second.profile, isNull);
+      api.dio.close(force: true);
+      account.dispose();
+      second.dispose();
+    },
+  );
+  test(
+    'failed verification does not store credentials or promote a profile',
+    () async {
+      final dio = Dio(), store = MemoryStore();
+      dio.interceptors.add(
+        InterceptorsWrapper(
+          onRequest: (o, h) => h.resolve(
+            Response(
+              requestOptions: o,
+              data: {
+                'code': 0,
+                'data': {'isLogin': false},
+              },
+            ),
+          ),
+        ),
+      );
+      final account = BiliAccount(store: store, transport: dio);
+      await expectLater(
+        account.importCookie('SESSDATA=invalid'),
+        throwsA(isA<AccountFailure>()),
+      );
+      expect(store.value, isNull);
+      expect(account.profile, isNull);
+      account.dispose();
+    },
+  );
+}

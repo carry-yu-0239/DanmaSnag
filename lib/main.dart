@@ -40,6 +40,7 @@ Future<void> main() async {
     loadError ??= "无法读取设置，为保护原有数据，暂时停用下载。";
   }
   runApp(DanmaSnag(api: api, queue: queue, prefs: prefs, loadError: loadError));
+  unawaited(api.account.restore());
 }
 
 class DanmaSnag extends StatefulWidget {
@@ -529,7 +530,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
           children: [
             discover(),
             downloads(),
-            SettingsPage(prefs: prefs),
+            SettingsPage(prefs: prefs, account: widget.api.account),
           ],
         );
         return Row(
@@ -655,7 +656,35 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                     fontSize: 15,
                   ),
                 ),
-                const SizedBox(height: 22),
+                const SizedBox(height: 18),
+                ListenableBuilder(
+                  listenable: widget.api.account,
+                  builder: (context, _) {
+                    final a = widget.api.account;
+                    return Card(
+                      child: ListTile(
+                        leading: Icon(
+                          a.profile == null
+                              ? Icons.person_outline
+                              : Icons.verified_user_outlined,
+                          color: scheme.primary,
+                        ),
+                        title: Text(
+                          a.profile == null ? '登录 B 站' : a.profile!.name,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        subtitle: Text(
+                          a.profile == null
+                              ? '登录以获取账号可用的高清画质'
+                              : a.profile!.membership,
+                        ),
+                        trailing: const Icon(Icons.chevron_right),
+                        onTap: () => setState(() => page = 2),
+                      ),
+                    );
+                  },
+                ),
+                const SizedBox(height: 16),
                 TextField(
                   controller: input,
                   enabled: !loading,

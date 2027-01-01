@@ -7,7 +7,7 @@ with tempfile.TemporaryDirectory() as d:
         shutil.copytree(pathlib.Path(d)/plat,root/plat,dirs_exist_ok=True)
     if not (root/".metadata").exists(): shutil.copy2(pathlib.Path(d)/".metadata",root/".metadata")
 manifest=root/"android/app/src/main/AndroidManifest.xml"
-s=manifest.read_text().replace("<application",'<uses-permission android:name="android.permission.INTERNET" />\n    <application',1).replace('android:label="danmasnag"','android:label="DanmaSnag"')
+s=manifest.read_text().replace("<application",'<uses-permission android:name="android.permission.INTERNET" />\n    <application android:allowBackup="false"',1).replace('android:label="danmasnag"','android:label="DanmaSnag"')
 manifest.write_text(s)
 gradle=root/"android/app/build.gradle.kts"
 s=gradle.read_text().replace("minSdk = flutter.minSdkVersion","minSdk = 29")
