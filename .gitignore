@@ -1,0 +1,10 @@
+.dart_tool/
+.packages
+.pub/
+build/
+.flutter-plugins*
+.metadata
+android/
+windows/
+linux/
+*.iml

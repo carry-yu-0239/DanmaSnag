@@ -1,0 +1,117 @@
+name: Build and release
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: danmasnag-release
+  cancel-in-progress: false
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.50.4'
+          channel: stable
+          cache: true
+      - run: python tool/scaffold.py
+      - run: flutter pub get
+      - run: dart format --output=none --set-exit-if-changed lib test
+      - run: flutter analyze --no-fatal-infos
+      - run: flutter test
+  android:
+    needs: verify
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.50.4'
+          channel: stable
+          cache: true
+      - run: python tool/scaffold.py
+      - run: flutter pub get
+      - run: flutter build apk --release --split-per-abi --target-platform android-arm,android-arm64,android-x64
+      - run: |
+          mkdir -p artifacts
+          cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk artifacts/DanmaSnag-Android-arm64.apk
+          cp build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk artifacts/DanmaSnag-Android-arm.apk
+          cp build/app/outputs/flutter-apk/app-x86_64-release.apk artifacts/DanmaSnag-Android-x64.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android
+          path: artifacts/*.apk
+          if-no-files-found: error
+  windows:
+    needs: verify
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.50.4'
+          channel: stable
+          cache: true
+      - run: python tool/scaffold.py
+      - run: flutter pub get
+      - run: flutter build windows --release
+      - name: Bundle FFmpeg and notices
+        shell: pwsh
+        run: |
+          $out = "build/windows/x64/runner/Release"
+          Invoke-WebRequest "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-lgpl.zip" -OutFile ffmpeg.zip
+          Expand-Archive ffmpeg.zip -DestinationPath ffmpeg-dist
+          $dir = Get-ChildItem ffmpeg-dist -Directory | Select-Object -First 1
+          Copy-Item "$($dir.FullName)/bin/ffmpeg.exe" "$out/ffmpeg.exe"
+          Copy-Item "$($dir.FullName)/bin/ffprobe.exe" "$out/ffprobe.exe"
+          New-Item "$out/third-party/ffmpeg" -ItemType Directory -Force | Out-Null
+          Get-ChildItem $dir.FullName -File | Copy-Item -Destination "$out/third-party/ffmpeg"
+          & "$out/ffmpeg.exe" -version | Out-File "$out/third-party/ffmpeg/VERSION.txt" -Encoding utf8
+          @("Binary: https://github.com/BtbN/FFmpeg-Builds/releases", "Build scripts and corresponding source references: https://github.com/BtbN/FFmpeg-Builds", "FFmpeg source: https://git.ffmpeg.org/ffmpeg.git") | Out-File "$out/third-party/ffmpeg/SOURCE.txt" -Encoding utf8
+          Copy-Item LICENSE,NOTICE.md,README.md $out
+          # Smoke test the included muxer on generated, rights-free media.
+          & "$out/ffmpeg.exe" -hide_banner -loglevel error -y -f lavfi -i "color=c=teal:s=160x90:r=10:d=1" -an -c:v mpeg4 fixture-v.mp4
+          if ($LASTEXITCODE -ne 0) { throw "Video fixture failed" }
+          & "$out/ffmpeg.exe" -hide_banner -loglevel error -y -f lavfi -i "anullsrc=r=44100:cl=mono" -t 1 -c:a aac fixture-a.m4a
+          if ($LASTEXITCODE -ne 0) { throw "Audio fixture failed" }
+          & "$out/ffmpeg.exe" -hide_banner -loglevel error -y -i fixture-v.mp4 -i fixture-a.m4a -map 0:v:0 -map 1:a:0 -c copy fixture-out.mp4
+          if ($LASTEXITCODE -ne 0) { throw "Mux fixture failed" }
+          & "$out/ffprobe.exe" -v error -show_entries stream=codec_type -of csv=p=0 fixture-out.mp4
+          New-Item artifacts -ItemType Directory -Force | Out-Null
+          Compress-Archive -Path "$out/*" -DestinationPath artifacts/DanmaSnag-Windows-x64.zip -CompressionLevel Optimal
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: artifacts/*.zip
+          if-no-files-found: error
+  release:
+    needs: [verify, android, windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          version=$(sed -n 's/^version: \([0-9.]*\)+.*/\1/p' pubspec.yaml)
+          test -n "$version"
+          cd dist && sha256sum *.apk *.zip > SHA256SUMS.txt && cd ..
+          if gh release view "v$version" >/dev/null 2>&1; then
+            echo "Release v$version already exists"; exit 1
+          fi
+          gh release create "v$version" dist/* --target "$GITHUB_SHA" --title "DanmaSnag v$version" --notes "Windows x64 便携版与 Android ABI 分包。APK 为测试签名，仅供新装。自动化测试及构建通过；真实设备和 B 站授权下载端到端流程尚待验证。"
