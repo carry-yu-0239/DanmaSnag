@@ -614,20 +614,19 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
               ),
             ),
             const SizedBox(width: 10),
-            const Text(
-              'DanmaSnag',
-              style: TextStyle(fontWeight: FontWeight.w800, letterSpacing: -.7),
+            const Flexible(
+              child: Text(
+                'DanmaSnag',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontWeight: FontWeight.w800,
+                  letterSpacing: -.7,
+                ),
+              ),
             ),
           ],
         ),
-        actions: [
-          IconButton(
-            tooltip: '设置',
-            onPressed: () => setState(() => page = 2),
-            icon: const Icon(Icons.settings_outlined),
-          ),
-          const SizedBox(width: 8),
-        ],
       ),
       body: SafeArea(top: false, child: body),
       bottomNavigationBar: MediaQuery.sizeOf(context).width < 760

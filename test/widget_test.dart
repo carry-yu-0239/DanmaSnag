@@ -7,6 +7,16 @@ import 'package:danmasnag/main.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+void checkLayout(WidgetTester tester, String label) {
+  final error = tester.takeException();
+  if (error is FlutterError) {
+    for (final diagnostic in error.diagnostics) {
+      debugPrint(diagnostic.toStringDeep());
+    }
+  }
+  expect(error, isNull, reason: label);
+}
+
 void main() {
   testWidgets('mobile and desktop navigation', (tester) async {
     final dir = Directory.systemTemp.createTempSync('danma-ui');
@@ -51,15 +61,26 @@ void main() {
       ]) {
         tester.view.physicalSize = size;
         await tester.pumpAndSettle();
-        expect(tester.takeException(), isNull, reason: '$mode $size');
+        checkLayout(tester, '$mode $size');
         if (size.width < 760)
           expect(find.byType(NavigationBar), findsOneWidget);
         else
           expect(find.byType(NavigationRail), findsOneWidget);
+        for (var index = 0; index < 3; index++) {
+          final dest = size.width < 760
+              ? find.byType(NavigationDestination).at(index)
+              : find.descendant(
+                  of: find.byType(NavigationRail),
+                  matching: find.text(['解析', '下载', '设置'][index]),
+                );
+          await tester.tap(dest);
+          await tester.pumpAndSettle();
+          checkLayout(tester, '$mode $size tab $index');
+        }
         final settings = find.text('文件命名格式');
         await tester.ensureVisible(settings);
         await tester.pumpAndSettle();
-        expect(tester.takeException(), isNull, reason: '命名设置 $mode $size');
+        checkLayout(tester, '命名设置 $mode $size');
       }
     }
     await tester.pumpWidget(const SizedBox.shrink());
