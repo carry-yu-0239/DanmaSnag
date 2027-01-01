@@ -1,0 +1,154 @@
+name: DanmaSnag cache export verification
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: danmasnag-cache-check
+  cancel-in-progress: false
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: zulu
+          java-version: '21'
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version-file: pubspec.yaml
+      - name: Apply upstream Flutter and UI patches
+        shell: pwsh
+        run: lib/scripts/patch.ps1 android
+      - name: Validate synthetic cache and upstream tests
+        run: |
+          command -v ffmpeg >/dev/null || (sudo apt-get update && sudo apt-get install -y ffmpeg)
+          dart tool/check_cache_export.dart
+          flutter analyze --no-fatal-infos --no-fatal-warnings
+          flutter test
+      - name: Prepare one ephemeral debug test identity
+        run: |
+          mkdir -p "$HOME/.android"
+          if [ ! -f "$HOME/.android/debug.keystore" ]; then
+            keytool -genkeypair -noprompt -storetype JKS -keystore "$HOME/.android/debug.keystore" -storepass android -keypass android -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 3650 -dname "CN=Android Debug,O=Android,C=US"
+          fi
+      - name: Build Android APKs
+        shell: bash
+        run: |
+          flutter build apk --release --split-per-abi --target-platform android-arm,android-arm64,android-x64 --build-name 0.4.0 --build-number 400 --dart-define=pili.name=0.4.0 --dart-define=pili.code=400 --dart-define=pili.hash="$GITHUB_SHA" --dart-define=pili.time="$(date +%s)" --no-pub
+          mkdir -p artifacts
+          for abi in armeabi-v7a arm64-v8a x86_64; do
+            cp "build/app/outputs/flutter-apk/app-$abi-release.apk" "artifacts/DanmaSnag_android_$abi.apk"
+          done
+      - name: Build framework-only release instrumentation
+        run: |
+          assets=android/app/src/androidTest/assets
+          mkdir -p "$assets"
+          ffmpeg -hide_banner -loglevel error -y -f lavfi -i "color=c=green:s=90x160:r=10:d=1" -an -c:v libx264 -pix_fmt yuv420p -movflags frag_keyframe+empty_moov "$assets/fixture-video.mp4"
+          ffmpeg -hide_banner -loglevel error -y -f lavfi -i "anullsrc=r=44100:cl=mono" -t 1 -c:a aac -movflags frag_keyframe+empty_moov "$assets/fixture-audio.m4a"
+          (cd android && ./gradlew :app:assembleReleaseAndroidTest)
+          mkdir -p native-tests
+          for folder in build/app/outputs/apk/androidTest android/app/build/outputs/apk/androidTest; do
+            if test -d "$folder"; then find "$folder" -name '*.apk' -print -exec cp {} native-tests/instrumentation.apk \; ; fi
+          done
+          test -s native-tests/instrumentation.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android
+          path: artifacts/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-instrumentation
+          path: native-tests/
+          if-no-files-found: error
+  android-smoke:
+    needs: android
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: android
+          path: artifacts
+      - uses: actions/download-artifact@v4
+        with:
+          name: android-instrumentation
+          path: native-tests
+      - name: Enable emulator hardware acceleration
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Test Android 16 APK startup and actual local muxer
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 36
+          target: google_apis
+          arch: x86_64
+          profile: pixel_7
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
+          disable-animations: true
+          script: bash tool/cache_export_android_smoke.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: android-startup-evidence
+          path: startup-evidence/
+          if-no-files-found: warn
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version-file: pubspec.yaml
+      - name: Apply upstream Flutter and UI patches
+        shell: pwsh
+        run: lib/scripts/patch.ps1 windows
+      - name: Build Windows
+        shell: pwsh
+        run: |
+          $time = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+          flutter build windows --release --build-name 0.4.0 --build-number 400 --dart-define=pili.name=0.4.0 --dart-define=pili.code=400 "--dart-define=pili.hash=$env:GITHUB_SHA" "--dart-define=pili.time=$time" --no-pub
+          if ($LASTEXITCODE -ne 0) { throw "Flutter build failed" }
+      - name: Include LGPL FFmpeg and notices
+        shell: pwsh
+        run: |
+          $out = "build/windows/x64/runner/Release"
+          Invoke-WebRequest "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-lgpl.zip" -OutFile ffmpeg.zip
+          Expand-Archive ffmpeg.zip -DestinationPath ffmpeg-dist
+          $dir = Get-ChildItem ffmpeg-dist -Directory | Select-Object -First 1
+          Copy-Item "$($dir.FullName)/bin/ffmpeg.exe" "$out/ffmpeg.exe"
+          Copy-Item "$($dir.FullName)/bin/ffprobe.exe" "$out/ffprobe.exe"
+          New-Item "$out/third-party/ffmpeg" -ItemType Directory -Force | Out-Null
+          Get-ChildItem $dir.FullName -File | Copy-Item -Destination "$out/third-party/ffmpeg"
+          @("Binary: https://github.com/BtbN/FFmpeg-Builds", "Source: https://git.ffmpeg.org/ffmpeg.git") | Out-File "$out/third-party/ffmpeg/SOURCE.txt" -Encoding utf8
+          & "$out/ffmpeg.exe" -version | Out-File "$out/third-party/ffmpeg/VERSION.txt" -Encoding utf8
+          Copy-Item LICENSE, README.md $out
+          $env:PATH = "$(Resolve-Path $out);$env:PATH"
+          dart tool/check_cache_export.dart
+          if ($LASTEXITCODE -ne 0) { throw "Local export checks failed" }
+          New-Item artifacts -ItemType Directory -Force | Out-Null
+          Compress-Archive -Path "$out/*" -DestinationPath artifacts/DanmaSnag_windows_x64.zip -CompressionLevel Optimal
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: artifacts/
+          if-no-files-found: error
