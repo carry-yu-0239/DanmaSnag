@@ -190,6 +190,7 @@ class JobQueue extends ChangeNotifier {
   bool _disposed = false;
   int completedBatch = 0;
   final Set<String> _batch = {};
+  bool _batchInterrupted = false;
   Future<void> _saving = Future.value();
   JobQueue(this.root, this.api, this.muxer);
   Directory jobDir(Job j) => Directory(path.join(root.path, 'jobs', j.id));
@@ -201,7 +202,13 @@ class JobQueue extends ChangeNotifier {
     final f = _journal;
     if (await f.exists()) {
       final j = jsonDecode(await f.readAsString()) as List;
-      items.addAll(j.map((e) => Job.fromJson(Map<String, dynamic>.from(e))));
+      final restored = j
+          .map((e) => Job.fromJson(Map<String, dynamic>.from(e)))
+          .toList();
+      if (restored.any((item) => !_safeId(item.id)) ||
+          restored.map((item) => item.id).toSet().length != restored.length)
+        throw const FormatException('任务记录包含无效标识');
+      items.addAll(restored);
       for (final item in items) {
         if (item.state == 'queued') item.state = 'paused';
       }
@@ -223,9 +230,12 @@ class JobQueue extends ChangeNotifier {
     return _saving;
   }
 
+  bool _safeId(String id) => RegExp(r'^[A-Za-z0-9_-]{1,128}$').hasMatch(id);
   Future<void> add(List<Job> jobs) async {
+    // Validate the whole batch before changing the queue.
+    if (jobs.any((job) => job.video.restricted || !_safeId(job.id)))
+      throw const ApiFailure('存在未开放下载或无效的任务');
     for (final job in jobs) {
-      if (job.video.restricted) throw const ApiFailure('该视频未开放下载');
       if (!items.any((j) => j.id == job.id)) {
         items.add(job);
         _batch.add(job.id);
@@ -239,16 +249,22 @@ class JobQueue extends ChangeNotifier {
   Future<void> pause(Job j) async {
     if (j == _active) {
       j.state = 'paused';
+      _batchInterrupted = true;
       _token?.cancel();
     } else if (j.state == 'queued') {
       j.state = 'paused';
+      _batchInterrupted = true;
     }
     await persist();
     _notify();
   }
 
   Future<void> retry(Job j) async {
-    if (j == _active || j.state == 'running') return;
+    if (j == _active ||
+        !items.contains(j) ||
+        !{'paused', 'failed', 'partial'}.contains(j.state))
+      return;
+    if (j.video.restricted) throw const ApiFailure('该视频未开放下载');
     j.state = 'queued';
     _batch.add(j.id);
     j.errors = [];
@@ -258,7 +274,8 @@ class JobQueue extends ChangeNotifier {
   }
 
   Future<void> remove(Job j) async {
-    if (j == _active) return;
+    if (j == _active || !items.contains(j)) return;
+    if (_batch.contains(j.id)) _batchInterrupted = true;
     items.remove(j);
     await persist();
     final dir = jobDir(j);
@@ -303,13 +320,20 @@ class JobQueue extends ChangeNotifier {
       _token = null;
       try {
         await persist();
+      } catch (_) {
+        _batchInterrupted = true;
+        j.errors.add('任务记录保存失败，请检查存储空间');
+        if (j.state == 'done') j.state = 'partial';
       } finally {
         if (_batch.isNotEmpty &&
             !items.any((j) => j.state == 'queued' || j.state == 'running')) {
           final group = items.where((j) => _batch.contains(j.id)).toList();
-          if (group.isNotEmpty && group.every((j) => j.state == 'done'))
+          if (!_batchInterrupted &&
+              group.isNotEmpty &&
+              group.every((j) => j.state == 'done'))
             completedBatch++;
           _batch.clear();
+          _batchInterrupted = false;
         }
         _notify();
         unawaited(_pump());

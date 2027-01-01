@@ -1,5 +1,6 @@
 import 'package:danmasnag/core/account.dart';
 import 'package:danmasnag/core/bili_api.dart';
+import 'package:danmasnag/core/models.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -185,6 +186,114 @@ void main() {
       );
       expect(store.value, isNull);
       expect(account.profile, isNull);
+      account.dispose();
+    },
+  );
+  test(
+    'authenticated quality request uses actual entitlement, refuses preview and revalidates account',
+    () async {
+      final auth = Dio(), store = MemoryStore();
+      auth.interceptors.add(
+        InterceptorsWrapper(
+          onRequest: (o, h) => h.resolve(
+            Response(
+              requestOptions: o,
+              data: {
+                'code': 0,
+                'data': {
+                  'isLogin': true,
+                  'mid': 42,
+                  'uname': 'fixture',
+                  'vipStatus': 1,
+                },
+              },
+            ),
+          ),
+        ),
+      );
+      final account = BiliAccount(store: store, transport: auth);
+      await account.importCookie('SESSDATA=fictional; DedeUserID=42');
+      final api = BiliApi(account: account);
+      var restricted = false, expired = false;
+      api.dio.interceptors.add(
+        InterceptorsWrapper(
+          onRequest: (o, h) {
+            expect(o.headers['Cookie'], contains('SESSDATA=fictional'));
+            if (o.path.contains('/nav')) {
+              h.resolve(
+                Response(
+                  requestOptions: o,
+                  data: {
+                    'code': 0,
+                    'data': {
+                      'wbi_img': {
+                        'img_url': 'https://i0.hdslb.com/${'a' * 32}.png',
+                        'sub_url': 'https://i0.hdslb.com/${'b' * 32}.png',
+                      },
+                    },
+                  },
+                ),
+              );
+              return;
+            }
+            expect(o.queryParameters['qn'], 120);
+            expect(o.queryParameters.containsKey('try_look'), false);
+            expect(o.queryParameters.containsKey('w_rid'), true);
+            h.resolve(
+              Response(
+                requestOptions: o,
+                data: expired
+                    ? {'code': -101, 'message': '未登录'}
+                    : {
+                        'code': 0,
+                        'data': {
+                          'is_preview': restricted ? 1 : 0,
+                          'dash': {
+                            'video': [
+                              {
+                                'id': 120,
+                                'height': 2160,
+                                'codecs': 'hev1',
+                                'baseUrl': 'https://fixture.bilivideo.com/v',
+                              },
+                            ],
+                          },
+                        },
+                      },
+              ),
+            );
+          },
+        ),
+      );
+      const p = Part(9, 1, 5, 'fixture');
+      const v = VideoInfo(
+        bvid: 'BV1Fixture01',
+        aid: 4,
+        title: 'fixture',
+        author: 'fiction',
+        description: '',
+        cover: '',
+        parts: [p],
+        restricted: false,
+      );
+      final plan = await api.media(v, p, height: 2160);
+      expect(
+        plan.chooseVideo(2160, codec: 'hevc', supported: {'hevc'})?.height,
+        2160,
+      );
+      restricted = true;
+      await expectLater(
+        api.media(v, p, height: 2160),
+        throwsA(isA<ApiFailure>()),
+      );
+      expired = true;
+      await expectLater(
+        api.media(v, p, height: 2160),
+        throwsA(isA<ApiFailure>()),
+      );
+      expect(account.profile, isNull);
+      expect(store.value, isNull);
+      api.dio.close(force: true);
       account.dispose();
     },
   );

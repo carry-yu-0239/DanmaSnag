@@ -492,7 +492,7 @@ class _SettingsPageState extends State<SettingsPage> {
                   ]),
                   const SizedBox(height: 8),
                   Text(
-                    'DanmaSnag 0.3.0 · GPL-3.0',
+                    'DanmaSnag 0.3.1 · GPL-3.0',
                     style: Theme.of(context).textTheme.bodySmall,
                   ),
                 ],

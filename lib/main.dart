@@ -167,6 +167,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
   String? lastClipboard, lastInspected;
   bool foreground = true, readingClipboard = false, finishing = false;
   int completedBatch = 0;
+  int accountGeneration = 0;
   String codec = 'avc';
   int audioQuality = 30280;
   Preferences get prefs => widget.prefs;
@@ -176,9 +177,24 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
     completedBatch = widget.queue.completedBatch;
     widget.queue.addListener(queueChanged);
+    accountGeneration = widget.api.account.generation;
+    widget.api.account.addListener(accountChanged);
     prefs.addListener(syncClipboard);
     applyDefaults();
     syncClipboard();
+  }
+
+  void accountChanged() {
+    if (accountGeneration == widget.api.account.generation) return;
+    accountGeneration = widget.api.account.generation;
+    if (!mounted || info == null) return;
+    request?.cancel();
+    setState(() {
+      plans.clear();
+      parsed.clear();
+      authorized = false;
+      error = '登录状态已变化，请重新解析以刷新可用画质';
+    });
   }
 
   void applyDefaults() {
@@ -283,6 +299,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     WidgetsBinding.instance.removeObserver(this);
     prefs.removeListener(syncClipboard);
     widget.queue.removeListener(queueChanged);
+    widget.api.account.removeListener(accountChanged);
     clipboardTimer?.cancel();
     debounce?.cancel();
     request?.cancel();
