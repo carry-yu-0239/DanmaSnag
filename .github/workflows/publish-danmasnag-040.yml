@@ -1,0 +1,45 @@
+name: Publish verified DanmaSnag 0.4.0 assets
+on:
+  push:
+    branches: ['release/danmasnag-0.4.0']
+    paths: ['.github/workflows/publish-danmasnag-040.yml']
+permissions:
+  actions: read
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+    steps:
+      - name: Verify exact tested artifacts and publish the pinned release
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$REPO" = "carry-yu-0239/DanmaSnag"
+          test "$(gh api "repos/$REPO/actions/runs/53182881871" --jq '.conclusion')" = success
+          test "$(gh api "repos/$REPO/actions/runs/53182881871" --jq '.head_sha')" = 1f68aeace0903653aff33485c3fa70ee182e9775
+          mkdir incoming dist
+          gh api "repos/$REPO/actions/artifacts/18420064911/zip" > incoming/android.zip
+          gh api "repos/$REPO/actions/artifacts/18419692069/zip" > incoming/windows.zip
+          echo '83a09196ce3ba35181ae15ea177deb2f8fa51bf15928a26e10850c606be71cf4  incoming/android.zip' | sha256sum -c
+          echo 'fda9e0d9ef07ba369fb3986099ce6e57cc762ff77d22d058cc4faf927d4eec1f  incoming/windows.zip' | sha256sum -c
+          unzip -j incoming/android.zip 'DanmaSnag_android_*.apk' -d dist
+          unzip -j incoming/windows.zip 'DanmaSnag_windows_x64.zip' -d dist
+          for name in DanmaSnag_android_armeabi-v7a.apk DanmaSnag_android_arm64-v8a.apk DanmaSnag_android_x86_64.apk DanmaSnag_windows_x64.zip; do test -s "dist/$name"; done
+          (cd dist; sha256sum *.apk *.zip > SHA256SUMS.txt)
+          cat > notes.md <<'EOF'
+          ## DanmaSnag 0.4.0
+          完整保留 PiliPlus 上游源码和登录、鉴权、离线缓存流程；新增已获授权的本地普通视频缓存导出。Android 导出 MP4，Windows 导出 MP4/MKV，保留原始缓存。
+          
+          - Android: armeabi-v7a, arm64-v8a, x86_64; Windows: x64 portable ZIP.
+          - 验收：64 项上游 Flutter 测试，17 项合成缓存检查；Windows 使用随包 LGPL FFmpeg 实际封装；Android 16 x86_64 / ARM64 转译各两次冷启动及实际 MediaMuxer 测试。
+          - Android 使用临时测试签名，包名 io.danmasnag.piliplus；可与旧 DanmaSnag 及原版 PiliPlus 共存。
+          - 真实小米手机、真实账号及在线缓存尚未进行实机验收。仅导出本地已完成且可下载的普通视频，不支持付费、受保护或 DRM 内容。
+          - 上游：PiliPlus，源代码和许可随仓库保留。
+          
+          [构建与验收记录](https://github.com/carry-yu-0239/DanmaSnag/actions/runs/53182881871)
+          EOF
+          gh release create v0.4.0 dist/* --repo "$REPO" --target 1f68aeace0903653aff33485c3fa70ee182e9775 --title "DanmaSnag v0.4.0" --notes-file notes.md
