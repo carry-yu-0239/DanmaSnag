@@ -36,7 +36,7 @@ gradle.write_text(s)
 (root/"android/app/proguard-rules.pro").write_text("-keep class com.antonkarpenko.ffmpegkit.** { *; }\n-keep class io.danmasnag.danmasnag.SecureSessionStore { *; }\n-keep class io.danmasnag.danmasnag.MediaWorkerService { *; }\n")
 test_root=root/"android/app/src/androidTest/java/io/danmasnag/danmasnag"
 test_root.mkdir(parents=True,exist_ok=True)
-shutil.copy2(root/"tool/androidTest/NativeIntegrationTest.kt",test_root/"NativeIntegrationTest.kt")
+shutil.copy2(root/"tool/androidTest/NativeIntegrationRunner.java",test_root/"NativeIntegrationRunner.java")
 target=root/"android/app/src/main/kotlin/io/danmasnag/danmasnag/MainActivity.kt"
 target.parent.mkdir(parents=True,exist_ok=True)
 shutil.copy2(root/"tool/MainActivity.kt",target)
