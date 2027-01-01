@@ -1,5 +1,5 @@
-// Run using the pinned Dart SDK; the media fixtures are generated locally
-// from color and silence. No account credentials or remote media are used.
+// Run using the pinned Dart SDK and locally generated color/silence fixtures.
+// The release FFmpeg needs only to remux, never to encode with libx264.
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -54,41 +54,12 @@ Future<void> main(List<String> args) async {
     final audio = File('${directory.path}/audio.m4a');
     final combined = File('${directory.path}/combined.mp4');
     final mkv = File('${directory.path}/combined.mkv');
-    await cmd('ffmpeg', [
-      '-hide_banner',
-      '-loglevel',
-      'error',
-      '-y',
-      '-f',
-      'lavfi',
-      '-i',
-      'color=c=green:s=90x160:r=10:d=1',
-      '-an',
-      '-c:v',
-      'libx264',
-      '-pix_fmt',
-      'yuv420p',
-      '-movflags',
-      'frag_keyframe+empty_moov',
-      video.path,
-    ]);
-    await cmd('ffmpeg', [
-      '-hide_banner',
-      '-loglevel',
-      'error',
-      '-y',
-      '-f',
-      'lavfi',
-      '-i',
-      'anullsrc=r=44100:cl=mono',
-      '-t',
-      '1',
-      '-c:a',
-      'aac',
-      '-movflags',
-      'frag_keyframe+empty_moov',
-      audio.path,
-    ]);
+    await File.fromUri(
+      Platform.script.resolve('fixtures/cache_export/video.mp4'),
+    ).copy(video.path);
+    await File.fromUri(
+      Platform.script.resolve('fixtures/cache_export/audio.m4a'),
+    ).copy(audio.path);
     final originalVideo = await video.readAsBytes();
     final originalAudio = await audio.readAsBytes();
     final infoV = CacheMp4Guard.inspect(video);
