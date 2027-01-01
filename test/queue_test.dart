@@ -231,6 +231,7 @@ void main() {
         await waitFor(queue, j, 'partial');
         expect(queue.completedBatch, 0);
         expect(j.errors.single, contains('字幕'));
+        expect(j.progress, lessThan(1));
         final out = queue.outputDir(j);
         final probe = await Process.run('ffprobe', [
           '-v',

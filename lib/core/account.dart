@@ -2,8 +2,10 @@
 // Cookie parsing/verification adapted from PiliPlus login controller and LoginHttp.
 // See NOTICE.md. Uses the Bilibili web passport endpoints, not private app tokens.
 import 'dart:convert';
+import 'dart:io';
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 const _allowedKeys = {
@@ -89,6 +91,46 @@ class SecureCredentialStore implements CredentialStore {
   Future<void> delete() => storage.delete(key: _key);
 }
 
+// Migrate the previous encrypted store once. Android uses Keystore-backed
+// atomic storage and an explicit logout tombstone.
+class AndroidCredentialStore implements CredentialStore {
+  static const channel = MethodChannel('io.danmasnag/media');
+  final CredentialStore legacy;
+  const AndroidCredentialStore({this.legacy = const SecureCredentialStore()});
+  @override
+  Future<String?> read() async {
+    final data = await channel.invokeMapMethod<String, dynamic>('sessionRead');
+    if (data?['state'] == 'ok') return data?['data'] as String?;
+    if (data?['state'] == 'empty') return null;
+    if (data?['state'] != 'missing') throw const AccountFailure('安全存储返回异常');
+    final value = await legacy.read();
+    if (value != null) {
+      await write(value);
+      try {
+        await legacy.delete();
+      } catch (_) {}
+    }
+    return value;
+  }
+
+  @override
+  Future<void> write(String value) async {
+    await channel.invokeMethod<void>('sessionWrite', {'value': value});
+    final verify = await channel.invokeMapMethod<String, dynamic>(
+      'sessionRead',
+    );
+    if (verify?['data'] != value) throw const AccountFailure('登录态写入校验失败');
+  }
+
+  @override
+  Future<void> delete() async {
+    await channel.invokeMethod<void>('sessionDelete');
+    try {
+      await legacy.delete();
+    } catch (_) {}
+  }
+}
+
 class AccountFailure implements Exception {
   final String message;
   const AccountFailure(this.message);
@@ -96,10 +138,26 @@ class AccountFailure implements Exception {
   String toString() => message;
 }
 
+class SessionExpired extends AccountFailure {
+  const SessionExpired() : super("登录已失效，请重新登录");
+}
+
 class AccountProfile {
   final String name;
   final int uid, vipStatus, vipType;
   const AccountProfile(this.name, this.uid, this.vipStatus, this.vipType);
+  Map<String, dynamic> toJson() => {
+    'name': name,
+    'uid': uid,
+    'vipStatus': vipStatus,
+    'vipType': vipType,
+  };
+  factory AccountProfile.fromJson(Map j) => AccountProfile(
+    j['name']?.toString() ?? 'B站用户',
+    (j['uid'] as num?)?.toInt() ?? 0,
+    (j['vipStatus'] as num?)?.toInt() ?? 0,
+    (j['vipType'] as num?)?.toInt() ?? 0,
+  );
   String get membership => vipStatus != 1
       ? '普通会员'
       : vipType == 2
@@ -125,7 +183,11 @@ class BiliAccount extends ChangeNotifier {
   final CredentialStore store;
   final Dio transport;
   BiliAccount({CredentialStore? store, Dio? transport})
-    : store = store ?? const SecureCredentialStore(),
+    : store =
+          store ??
+          (Platform.isAndroid
+              ? const AndroidCredentialStore()
+              : const SecureCredentialStore()),
       transport =
           transport ??
           Dio(
@@ -144,12 +206,28 @@ class BiliAccount extends ChangeNotifier {
   AccountProfile? profile;
   String status = '未登录', warning = '';
   bool checking = false;
+  bool verified = false;
+  bool get hasSession => _cookies['SESSDATA']?.isNotEmpty == true;
+  Future<void> _storageOp = Future.value();
+  Future<void> _serialized(Future<void> Function() operation) {
+    _storageOp = _storageOp.catchError((_) {}).then((_) => operation());
+    return _storageOp;
+  }
+
+  Future<void> _save() {
+    final value = jsonEncode({
+      'version': 2,
+      'cookies': _cookies,
+      'profile': profile?.toJson(),
+    });
+    return _serialized(() => store.write(value));
+  }
+
   int _generation = 0;
   bool _disposed = false;
   int get generation => _generation;
-  String? headerFor(Uri url) => profile != null && officialAccountHost(url)
-      ? cookieHeader(_cookies)
-      : null;
+  String? headerFor(Uri url) =>
+      hasSession && officialAccountHost(url) ? cookieHeader(_cookies) : null;
   void _notify() {
     if (!_disposed) notifyListeners();
   }
@@ -218,8 +296,11 @@ class BiliAccount extends ChangeNotifier {
       options: Options(headers: {'Cookie': cookieHeader(cookies)}),
       cancelToken: token,
     );
+    final raw = res.data is String ? jsonDecode(res.data) : res.data;
+    if (raw is Map && raw['code'] == -101) throw const SessionExpired();
     final j = _data(res);
-    if (j['isLogin'] != true) throw const AccountFailure('登录已失效，请重新登录');
+    if (j['isLogin'] == false) throw const SessionExpired();
+    if (j['isLogin'] != true) throw const AccountFailure('服务暂未返回有效登录状态');
     final uid = (j['mid'] as num?)?.toInt() ?? 0;
     if (uid <= 0 ||
         (cookies.containsKey('DedeUserID') &&
@@ -242,10 +323,11 @@ class BiliAccount extends ChangeNotifier {
     _cookies = clean;
     profile = p;
     status = '已登录';
+    verified = true;
     warning = '';
     _generation++;
     try {
-      await store.write(jsonEncode(clean));
+      await _save();
     } catch (_) {
       warning = '系统安全存储不可用，本次登录仅在当前运行期间有效';
     }
@@ -255,36 +337,56 @@ class BiliAccount extends ChangeNotifier {
   Future<void> importCookie(String text) async =>
       signIn(parseCookies(text.split(';')));
   Future<void> restore() async {
+    if (checking) return;
     checking = true;
-    status = '验证登录态';
+    status = '读取本机登录态';
+    warning = '';
     _notify();
     final generation = _generation;
+    String? raw;
     try {
-      final raw = await store.read();
+      raw = await store.read();
+    } catch (_) {
+      if (generation == _generation) {
+        status = '安全存储读取失败';
+        warning = '本机登录态暂不可读取，请重试；未清除原记录';
+      }
+      checking = false;
+      _notify();
+      return;
+    }
+    try {
+      if (generation != _generation) return;
       if (raw == null) {
         status = '未登录';
         return;
       }
       final json = jsonDecode(raw);
-      if (json is! Map) throw const AccountFailure('登录记录无效');
+      if (json is! Map) throw const FormatException('invalid session record');
+      final cookieMap = json['version'] == 2 ? json['cookies'] : json;
+      if (cookieMap is! Map) throw const FormatException('invalid cookies');
       final cookies = parseCookies(
-        json.entries.map((e) => '${e.key}=${e.value}'),
+        cookieMap.entries.map((e) => '${e.key}=${e.value}'),
       );
-      final p = await verify(cookies);
-      if (generation != _generation) return;
+      if (cookies['SESSDATA']?.isNotEmpty != true)
+        throw const FormatException('empty session');
       _cookies = cookies;
-      profile = p;
-      status = '已登录';
-      warning = '';
-      _generation++;
-    } on AccountFailure {
-      if (generation == _generation) {
-        status = '登录已失效';
+      if (json['profile'] is Map) {
+        final cached = AccountProfile.fromJson(json['profile'] as Map);
+        if (cached.uid > 0 &&
+            (cookies['DedeUserID'] == null ||
+                int.tryParse(cookies['DedeUserID']!) == cached.uid))
+          profile = cached;
       }
+      verified = false;
+      status = '本机已登录 · 待验证';
+      _generation++;
+      _notify();
+      await _verifyLoadedSession();
     } catch (_) {
       if (generation == _generation) {
-        status = '尚未验证登录态';
-        warning = '网络或安全存储暂不可用，可稍后重试';
+        status = '登录记录读取异常';
+        warning = '原登录记录未删除，可重试或重新登录';
       }
     } finally {
       checking = false;
@@ -292,25 +394,41 @@ class BiliAccount extends ChangeNotifier {
     }
   }
 
+  Future<void> _verifyLoadedSession() async {
+    final generation = _generation;
+    try {
+      final p = await verify(_cookies);
+      if (generation != _generation) return;
+      profile = p;
+      verified = true;
+      status = '已登录';
+      warning = '';
+      try {
+        await _save();
+      } catch (_) {
+        if (generation == _generation) warning = '已验证账号，但本机安全存储更新失败';
+      }
+    } on SessionExpired {
+      if (generation == _generation) await invalidate();
+    } catch (_) {
+      if (generation == _generation) {
+        verified = false;
+        status = '本机已登录 · 待验证';
+        warning = '网络或服务暂未验证；已保留登录态，稍后重试';
+      }
+    }
+  }
+
   Future<void> refresh() async {
-    if (profile == null) {
+    if (checking) return;
+    if (!hasSession) {
       await restore();
       return;
     }
     checking = true;
     _notify();
-    final generation = _generation;
     try {
-      final p = await verify(_cookies);
-      if (generation == _generation) {
-        profile = p;
-        warning = '';
-        status = '已登录';
-      }
-    } on AccountFailure {
-      if (generation == _generation) await invalidate();
-    } catch (_) {
-      warning = '暂时无法验证账号；网络恢复后重试';
+      await _verifyLoadedSession();
     } finally {
       checking = false;
       _notify();
@@ -320,10 +438,11 @@ class BiliAccount extends ChangeNotifier {
   Future<void> invalidate() async {
     _cookies = {};
     profile = null;
+    verified = false;
     status = '登录已失效';
     _generation++;
     try {
-      await store.delete();
+      await _serialized(store.delete);
     } catch (_) {
       warning = '无法清除安全存储，请在系统中清理应用数据';
     }
@@ -335,12 +454,13 @@ class BiliAccount extends ChangeNotifier {
     final session = Map<String, String>.of(_cookies);
     _cookies = {};
     profile = null;
+    verified = false;
     status = '未登录';
     warning = '';
     _generation++;
     _notify();
     try {
-      await store.delete();
+      await _serialized(store.delete);
     } catch (_) {
       warning = '无法清除安全存储，请在系统中清理应用数据';
     }

@@ -56,7 +56,8 @@ class AccountCard extends StatelessWidget {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          profile?.name ?? '哔哩哔哩账号',
+                          profile?.name ??
+                              (account.hasSession ? '已保存账号' : '哔哩哔哩账号'),
                           style: Theme.of(context).textTheme.titleLarge,
                           overflow: TextOverflow.ellipsis,
                         ),
@@ -64,7 +65,7 @@ class AccountCard extends StatelessWidget {
                         Text(
                           profile == null
                               ? account.status
-                              : 'UID ${profile.uid} · ${profile.membership}',
+                              : 'UID ${profile.uid} · ${account.verified ? profile.membership : "本机已登录 · 待验证"}',
                           style: TextStyle(color: cs.onSurfaceVariant),
                         ),
                       ],
@@ -80,9 +81,11 @@ class AccountCard extends StatelessWidget {
               ),
               const SizedBox(height: 14),
               Text(
-                profile == null
+                !account.hasSession
                     ? '登录后按账号权限获取可用画质、音轨和字幕。'
-                    : '登录状态已通过 B 站接口验证，可用画质以实际返回为准。',
+                    : account.verified
+                    ? '登录状态已通过 B 站接口验证，可用画质以实际返回为准。'
+                    : '本机登录态已保留，服务器验证尚未完成。',
                 style: Theme.of(
                   context,
                 ).textTheme.bodyMedium?.copyWith(color: cs.onSurfaceVariant),
@@ -100,7 +103,7 @@ class AccountCard extends StatelessWidget {
                 spacing: 10,
                 runSpacing: 8,
                 children: [
-                  if (profile == null) ...[
+                  if (!account.hasSession) ...[
                     FilledButton.icon(
                       onPressed: account.checking ? null : () => qr(context),
                       icon: const Icon(Icons.qr_code_scanner),
@@ -151,7 +154,7 @@ class AccountCard extends StatelessWidget {
                       label: const Text('退出登录'),
                     ),
                   ],
-                  if (profile == null && account.status != '未登录')
+                  if (!account.hasSession && account.status != '未登录')
                     TextButton(
                       onPressed: account.checking ? null : account.refresh,
                       child: const Text('重试验证'),

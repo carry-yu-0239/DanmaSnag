@@ -94,10 +94,47 @@ class VideoInfo {
   };
 }
 
+// Nominal resolution comes from Bilibili's quality ID (PiliPlus VideoQuality),
+// not encoded height: 1080×1920 portrait is still 1080p.
+int _int(Object? value) =>
+    value is num ? value.toInt() : int.tryParse(value?.toString() ?? '') ?? 0;
+bool _flag(Object? v) =>
+    v != null && v != false && v != 0 && v != '0' && v != 'false' && v != '';
+int qualityHeightFor(int id) => switch (id) {
+  129 || 127 => 4320,
+  126 || 125 || 120 => 2160,
+  116 || 112 || 100 || 80 => 1080,
+  74 || 64 => 720,
+  32 => 480,
+  16 => 360,
+  6 => 240,
+  _ => 0,
+};
+List<Uri> _mediaUrls(Map j, {bool legacy = false}) {
+  final list = <Object?>[legacy ? j['url'] : j['baseUrl'] ?? j['base_url']];
+  final backup = j['backupUrl'] ?? j['backup_url'];
+  if (backup is List) list.addAll(backup);
+  return list
+      .whereType<String>()
+      .where((x) => x.isNotEmpty)
+      .map((x) {
+        final raw = x.startsWith('//') ? 'https:$x' : x;
+        final u = Uri.tryParse(raw);
+        return u?.scheme == 'http' ? u!.replace(scheme: 'https') : u;
+      })
+      .whereType<Uri>()
+      .where(
+        (u) => u.scheme == 'https' && u.host.isNotEmpty && u.userInfo.isEmpty,
+      )
+      .toSet()
+      .toList();
+}
+
 class Track {
-  final int id, width, height, bandwidth;
+  final int id, width, height, bandwidth, codecid;
   final String codec, mime;
   final Uri url;
+  final List<Uri> backups;
   final bool drm;
   const Track({
     required this.id,
@@ -108,101 +145,157 @@ class Track {
     required this.mime,
     required this.url,
     required this.drm,
+    this.codecid = 0,
+    this.backups = const [],
   });
-  factory Track.fromJson(Map j) => Track(
-    id: (j['id'] as num?)?.toInt() ?? 0,
-    width: (j['width'] as num?)?.toInt() ?? 0,
-    height: (j['height'] as num?)?.toInt() ?? 0,
-    bandwidth: (j['bandwidth'] as num?)?.toInt() ?? 0,
-    codec: j['codecs']?.toString() ?? '',
-    mime: (j['mimeType'] ?? j['mime_type'] ?? '').toString(),
-    url: Uri.parse((j['baseUrl'] ?? j['base_url']).toString()),
-    drm: [
-      j['drmType'],
-      j['drm_type'],
-      j['dashDrmType'],
-      j['dash_drm_type'],
-      j['is_drm'],
-    ].any((v) => v != null && v != 0 && v != false && v != '0'),
-  );
-  String get label => '${height}p · ${codec.split('.').first}';
-  String get family => codec.startsWith('avc')
-      ? 'avc'
-      : codec.startsWith('hev') || codec.startsWith('hvc')
-      ? 'hevc'
-      : codec.startsWith('av01')
-      ? 'av1'
-      : '';
-  bool get compatibleVideo => family.isNotEmpty && !drm;
-  bool get compatibleAudio => codec.startsWith('mp4a') && !drm;
+  factory Track.fromJson(Map j) {
+    final urls = _mediaUrls(j);
+    return Track(
+      id: _int(j['id']),
+      width: _int(j['width']),
+      height: _int(j['height']),
+      bandwidth: _int(j['bandwidth'] ?? j['bandWidth']),
+      codec: (j['codecs'] ?? j['codec'] ?? '').toString(),
+      mime: (j['mimeType'] ?? j['mime_type'] ?? '').toString(),
+      url: urls.isNotEmpty ? urls.first : Uri(),
+      backups: urls.skip(1).toList(),
+      codecid: _int(j['codecid'] ?? j['codec_id']),
+      drm: [
+        j['drmType'],
+        j['drm_type'],
+        j['dashDrmType'],
+        j['dash_drm_type'],
+        j['is_drm'],
+      ].any(_flag),
+    );
+  }
+  List<Uri> get playUrls => [
+    url,
+    ...backups,
+  ].where((u) => u.scheme == 'https' && u.host.isNotEmpty).toList();
+  int get qualityHeight {
+    final known = qualityHeightFor(id);
+    if (known != 0) return known;
+    if (width > 0 && height > 0) return width < height ? width : height;
+    return height > 0 ? height : width;
+  }
+
+  String get label => '${qualityHeight}p · ${codec.split('.').first}';
+  String get family {
+    final c = codec.toLowerCase();
+    if (c.startsWith('avc') || c.startsWith('h264')) return 'avc';
+    if (c.startsWith('hev') || c.startsWith('hvc') || c.startsWith('h265'))
+      return 'hevc';
+    if (c.startsWith('av01') || c.startsWith('av1')) return 'av1';
+    return switch (codecid) {
+      7 => 'avc',
+      12 => 'hevc',
+      13 => 'av1',
+      _ => '',
+    };
+  }
+
+  bool get compatibleVideo => family.isNotEmpty && !drm && playUrls.isNotEmpty;
+  bool get compatibleAudio =>
+      (codec.toLowerCase().startsWith('mp4a') ||
+          codec.toLowerCase() == 'aac' ||
+          (codec.isEmpty && [30216, 30232, 30280].contains(id))) &&
+      !drm &&
+      playUrls.isNotEmpty;
 }
 
 class MediaPlan {
   final List<Track> videos, audios;
   final List<Uri> segments;
+  final List<List<Uri>> segmentBackups;
   final bool restricted;
   final String format;
+  final int excludedVideoTracks;
   const MediaPlan(
     this.videos,
     this.audios,
     this.segments,
     this.restricted,
-    this.format,
-  );
+    this.format, {
+    this.segmentBackups = const [],
+    this.excludedVideoTracks = 0,
+  });
   factory MediaPlan.fromJson(Map j) {
     final dash = j['dash'] as Map?;
-    List<Track> tracks(String k) => (dash?[k] as List? ?? [])
-        .map((e) => Track.fromJson(e as Map))
-        .where((t) => !t.drm)
+    List<Track> all(String key) => (dash?[key] as List? ?? [])
+        .whereType<Map>()
+        .map(Track.fromJson)
         .toList();
+    final videos = all('video');
+    final audios = all('audio');
+    final rawSegments = (j['durl'] as List? ?? []).whereType<Map>().toList()
+      ..sort((a, b) => _int(a['order']).compareTo(_int(b['order'])));
+    final legacy = rawSegments.map((x) => _mediaUrls(x, legacy: true)).toList();
+    if (legacy.any((e) => e.isEmpty)) legacy.clear();
+    final restricted = [
+      j['is_drm'],
+      j['drm_type'],
+      j['drmType'],
+      j['need_vip'],
+      j['need_login'],
+      j['is_preview'],
+      dash?['is_drm'],
+      dash?['drm_type'],
+    ].any(_flag);
     return MediaPlan(
-      tracks('video'),
-      tracks('audio'),
-      (j['durl'] as List? ?? [])
-          .map((x) => Uri.parse((x as Map)['url'].toString()))
-          .toList(),
-      [
-            j['is_drm'],
-            j['drm_type'],
-            j['drmType'],
-            j['need_vip'],
-            j['need_login'],
-          ].any((v) => v != null && v != 0 && v != false && v != '0') ||
-          j['is_preview'] == 1,
+      videos.where((t) => !t.drm).toList(),
+      audios.where((t) => !t.drm).toList(),
+      legacy.where((e) => e.isNotEmpty).map((e) => e.first).toList(),
+      restricted,
       j['format']?.toString() ?? '',
+      segmentBackups: legacy
+          .where((e) => e.isNotEmpty)
+          .map((e) => e.skip(1).toList())
+          .toList(),
+      excludedVideoTracks: videos.where((t) => t.drm).length,
     );
   }
-  // Prefer actual quality first, then the selected codec; fall back to supported tracks.
-  // Selection order follows PiliPlus VideoUtils.findTargetVideo/findTargetAudio.
+  // Adapted from PiliPlus's quality-ID based fallback, constrained to server-returned,
+  // non-DRM media only. A preference is not a hard cap; choose the lowest above
+  // it if the server returned no available lower quality.
   Track? chooseVideo(
-    int maxHeight, {
+    int preferredHeight, {
     String codec = 'avc',
     Set<String> supported = const {'avc'},
   }) {
-    final all =
-        videos
-            .where(
-              (t) =>
-                  t.compatibleVideo &&
-                  supported.contains(t.family) &&
-                  t.height <= maxHeight,
-            )
-            .toList()
-          ..sort((a, b) {
-            final quality = b.height.compareTo(a.height);
-            if (quality != 0) return quality;
-            final preferred = (b.family == codec ? 1 : 0).compareTo(
-              a.family == codec ? 1 : 0,
-            );
-            if (preferred != 0) return preferred;
-            return b.bandwidth.compareTo(a.bandwidth);
-          });
-    return all.isEmpty ? null : all.first;
+    if (restricted) return null;
+    final all = videos
+        .where((t) => t.compatibleVideo && supported.contains(t.family))
+        .toList();
+    if (all.isEmpty) return null;
+    final below = all
+        .where((t) => t.qualityHeight > 0 && t.qualityHeight <= preferredHeight)
+        .toList();
+    final candidates = below.isNotEmpty ? below : all;
+    candidates.sort((a, b) {
+      final quality = below.isNotEmpty
+          ? b.qualityHeight.compareTo(a.qualityHeight)
+          : a.qualityHeight.compareTo(b.qualityHeight);
+      if (quality != 0) return quality;
+      final grade = b.id.compareTo(a.id);
+      if (grade != 0) return grade;
+      final preferred = (b.family == codec ? 1 : 0).compareTo(
+        a.family == codec ? 1 : 0,
+      );
+      return preferred != 0 ? preferred : b.bandwidth.compareTo(a.bandwidth);
+    });
+    return candidates.first;
   }
 
+  String get videoFailure => excludedVideoTracks > 0 && videos.isEmpty
+      ? '服务仅返回受保护视频轨道'
+      : videos.isEmpty
+      ? '服务未返回可用视频轨道'
+      : '服务返回 ${videos.length} 个视频轨道，但编码或资源地址不兼容';
   Track? chooseAudio(int preferred) {
+    if (restricted) return null;
     final all = audios.where((t) => t.compatibleAudio).toList()
-      ..sort((a, b) => b.bandwidth.compareTo(a.bandwidth));
+      ..sort((a, b) => b.id.compareTo(a.id));
     for (final t in all) {
       if (t.id == preferred) return t;
     }

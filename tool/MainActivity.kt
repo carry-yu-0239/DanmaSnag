@@ -1,6 +1,11 @@
 package io.danmasnag.danmasnag
 
 import android.content.ContentValues
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.content.ServiceConnection
+import android.os.*
 import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.media.MediaMuxer
@@ -29,13 +34,28 @@ class MainActivity : FlutterActivity() {
                         Log.i("DanmaSnag", "DANMASNAG_UI_READY")
                         result.success(null)
                     }
-                    "mux" -> worker.execute {
-                        try {
-                            merge(checkedFile(call.argument<String>("video")!!), checkedFile(call.argument<String>("audio")!!), checkedFile(call.argument<String>("output")!!))
-                            runOnUiThread { result.success(null) }
-                        } catch (e: Exception) {
-                            runOnUiThread { result.error("MUX", "音视频封装失败：${e.message ?: e.javaClass.simpleName}", null) }
+                    "mux" -> {
+                        val b=Bundle().apply{
+                            putString("video",call.argument<String>("video"))
+                            putString("audio",call.argument<String>("audio"))
+                            putString("output",call.argument<String>("output"))
                         }
+                        isolatedMedia(1,b,result)
+                    }
+                    "ffmpeg" -> {
+                        val b=Bundle().apply{putStringArrayList("args",ArrayList(call.argument<List<String>>("args")?:emptyList()))}
+                        isolatedMedia(2,b,result)
+                    }
+                    "sessionRead", "sessionWrite", "sessionDelete" -> worker.execute{
+                        try{
+                            val store=SecureSessionStore(this)
+                            val value=when(call.method){
+                                "sessionRead"->store.read()
+                                "sessionWrite"->{store.write(call.argument<String>("value")?:error("登录态不能为空"));null}
+                                else->{store.delete();null}
+                            }
+                            runOnUiThread{result.success(value)}
+                        }catch(t:Throwable){runOnUiThread{result.error("SECURE_STORAGE","登录态存储失败 ("+t.javaClass.simpleName+")",null)}}
                     }
                     "export" -> worker.execute {
                         try {
@@ -55,51 +75,38 @@ class MainActivity : FlutterActivity() {
         require(f.path.startsWith(allowed.path + File.separator)) { "路径无效" }
         return f
     }
-    private fun merge(video: File, audio: File, out: File) {
-        val extractors = listOf(MediaExtractor(), MediaExtractor())
-        var muxer: MediaMuxer? = null
-        var started = false
-        try {
-            extractors[0].setDataSource(video.path)
-            extractors[1].setDataSource(audio.path)
-            val m = MediaMuxer(out.path, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
-            muxer = m
-            val ids = extractors.mapIndexed { i, ex ->
-                val prefix = if (i == 0) "video/" else "audio/"
-                val index = (0 until ex.trackCount).firstOrNull { ex.getTrackFormat(it).getString(MediaFormat.KEY_MIME)?.startsWith(prefix) == true }
-                    ?: error("缺少媒体轨道")
-                val format = ex.getTrackFormat(index)
-                ex.selectTrack(index)
-                m.addTrack(format)
-            }
-            m.start()
-            started = true
-            val buffer = ByteBuffer.allocateDirect(16 * 1024 * 1024)
-            val info = MediaCodec.BufferInfo()
-            val base = extractors.map { it.sampleTime.coerceAtLeast(0) }.minOrNull() ?: 0L
-            while (true) {
-                val idx = extractors.indices.filter { extractors[it].sampleTime >= 0 }.minByOrNull { extractors[it].sampleTime } ?: break
-                val ex = extractors[idx]
-                buffer.clear()
-                val size = ex.readSampleData(buffer, 0)
-                if (size < 0) break
-                require(size <= buffer.capacity()) { "媒体帧过大" }
-                require((ex.sampleFlags and MediaExtractor.SAMPLE_FLAG_ENCRYPTED) == 0) { "不支持加密媒体" }
-                val flags = if ((ex.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC) != 0) MediaCodec.BUFFER_FLAG_KEY_FRAME else 0
-                info.set(0, size, (ex.sampleTime - base).coerceAtLeast(0), flags)
-                m.writeSampleData(ids[idx], buffer, info)
-                ex.advance()
-            }
-            m.stop()
-            started = false
-        } catch(e: Exception) {
-            if (started) try { muxer?.stop() } catch (_: Exception) {}
-            out.delete()
-            throw e
-        } finally {
-            try { muxer?.release() } catch (_: Exception) {}
-            extractors.forEach { try { it.release() } catch (_: Exception) {} }
+    private fun isolatedMedia(what:Int, args:Bundle, result:MethodChannel.Result){
+        val handler=Handler(Looper.getMainLooper())
+        var done=false
+        var bound=false
+        lateinit var connection:ServiceConnection
+        lateinit var timeout:Runnable
+        fun finish(ok:Boolean,error:String?=null){
+            if(done)return
+            done=true;handler.removeCallbacks(timeout)
+            if(bound)try{unbindService(connection)}catch(_:Exception){}
+            if(ok)result.success(null)else result.error("MEDIA_WORKER",error?:"独立封装进程异常退出，原始轨道已保留",null)
         }
+        timeout=Runnable{finish(false,"媒体封装超时，原始轨道已保留")}
+        val reply=Messenger(Handler(Looper.getMainLooper()){msg->
+            finish(msg.data.getBoolean("ok"),msg.data.getString("error"));true
+        })
+        connection=object:ServiceConnection{
+            override fun onServiceConnected(name:ComponentName,binder:IBinder){
+                try{
+                    val message=Message.obtain(null,what)
+                    message.data=args;message.replyTo=reply
+                    Messenger(binder).send(message)
+                }catch(_:Exception){finish(false)}
+            }
+            override fun onServiceDisconnected(name:ComponentName){finish(false)}
+            override fun onBindingDied(name:ComponentName){finish(false)}
+            override fun onNullBinding(name:ComponentName){finish(false)}
+        }
+        try{
+            bound=bindService(Intent(this,MediaWorkerService::class.java),connection,Context.BIND_AUTO_CREATE)
+            if(!bound)finish(false)else handler.postDelayed(timeout,900000)
+        }catch(_:Exception){finish(false)}
     }
     private fun export(src: File, name: String, stem: String): Map<String, Any> {
         require(Build.VERSION.SDK_INT >= 29) { "需要 Android 10 或更高版本" }

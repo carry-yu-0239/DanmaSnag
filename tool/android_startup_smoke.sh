@@ -32,12 +32,23 @@ check_launch(){
     echo "$arch cold start $attempt rendered and stayed alive"
   done
 }
+native_integration(){
+  local arch="$1"
+  adb install -r native-tests/instrumentation.apk
+  adb logcat -c
+  adb shell am instrument -w -r "$pkg.test/androidx.test.runner.AndroidJUnitRunner" | tee "startup-evidence/${arch}-native-integration.txt"
+  adb logcat -b crash -d > "startup-evidence/${arch}-media-crash.txt"
+  grep -q 'OK (3 tests)' "startup-evidence/${arch}-native-integration.txt"
+  if grep -E 'io\.danmasnag\.danmasnag|JNI is not initialized' "startup-evidence/${arch}-media-crash.txt"; then exit 1; fi
+}
 check_launch artifacts/DanmaSnag-Android-x64.apk x86_64
+native_integration x86_64
 # Google APIs system images may include an ARM64 translation layer.
 # Test the phone-targeted APK only when it advertises that ABI.
 if grep -qw arm64-v8a startup-evidence/abi.txt; then
   adb uninstall "$pkg"
   check_launch artifacts/DanmaSnag-Android-arm64.apk arm64
+  native_integration arm64
 else
   echo 'arm64 translation unavailable; x86_64 cold start only' | tee startup-evidence/arm64-note.txt
 fi

@@ -506,7 +506,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     final a = plan.chooseAudio(audioQuality);
     return [
       if (v != null)
-        '${qualityLabel(v.height)} · ${codecLabel(v.family)}'
+        '${qualityLabel(v.qualityHeight)} · ${codecLabel(v.family)}${v.width > 0 && v.height > 0 ? ' · ${v.width}×${v.height}' : ''}'
       else if (plan.segments.isNotEmpty)
         '传统分段流',
       if (a != null) audioQualities[a.id]?.split(' · ').first ?? 'AAC',
@@ -756,11 +756,15 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                           color: scheme.primary,
                         ),
                         title: Text(
-                          a.profile == null ? '登录 B 站' : a.profile!.name,
+                          a.profile == null
+                              ? (a.hasSession ? '已保存账号' : '登录 B 站')
+                              : a.profile!.name,
                           overflow: TextOverflow.ellipsis,
                         ),
                         subtitle: Text(
-                          a.profile == null
+                          a.hasSession && !a.verified
+                              ? a.status
+                              : a.profile == null
                               ? '登录以获取账号可用的高清画质'
                               : a.profile!.membership,
                         ),
@@ -1006,7 +1010,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                             child: DropdownButtonFormField<int>(
                               initialValue: height,
                               decoration: const InputDecoration(
-                                labelText: '最高画质',
+                                labelText: '优先画质',
                               ),
                               items: [
                                 for (final h in heights)

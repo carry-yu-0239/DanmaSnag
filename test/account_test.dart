@@ -297,4 +297,98 @@ void main() {
       account.dispose();
     },
   );
+  test(
+    'previously verified login survives offline reopen and transient verification failure',
+    () async {
+      final store = MemoryStore(), auth = Dio();
+      var offline = false, expired = false;
+      auth.interceptors.add(
+        InterceptorsWrapper(
+          onRequest: (o, h) {
+            if (offline) {
+              h.reject(
+                DioException(
+                  requestOptions: o,
+                  type: DioExceptionType.connectionError,
+                ),
+              );
+              return;
+            }
+            h.resolve(
+              Response(
+                requestOptions: o,
+                data: expired
+                    ? {'code': -101, 'message': '未登录'}
+                    : {
+                        'code': 0,
+                        'data': {
+                          'isLogin': true,
+                          'mid': 42,
+                          'uname': 'fixture',
+                          'vipStatus': 1,
+                        },
+                      },
+              ),
+            );
+          },
+        ),
+      );
+      final first = BiliAccount(store: store, transport: auth);
+      await first.importCookie('SESSDATA=fictional; DedeUserID=42');
+      expect(first.verified, true);
+      expect(store.value, contains('"profile"'));
+      offline = true;
+      final second = BiliAccount(store: store, transport: auth);
+      await second.restore();
+      expect(second.hasSession, true);
+      expect(second.profile?.uid, 42);
+      expect(second.verified, false);
+      expect(second.status, contains('待验证'));
+      expect(
+        second.headerFor(Uri.parse('https://api.bilibili.com/x')),
+        contains('SESSDATA=fictional'),
+      );
+      expect(
+        second.headerFor(Uri.parse('https://fixture.bilivideo.com/v')),
+        isNull,
+      );
+      await second.refresh();
+      expect(second.hasSession, true);
+      expect(store.value, isNotNull);
+      offline = false;
+      await second.refresh();
+      expect(second.verified, true);
+      expired = true;
+      await second.refresh();
+      expect(second.hasSession, false);
+      expect(store.value, isNull);
+      first.dispose();
+      second.dispose();
+    },
+  );
+  test(
+    'legacy cookie record survives network failure before first migration',
+    () async {
+      final store = MemoryStore()
+        ..value = '{"SESSDATA":"fixture","DedeUserID":"42"}';
+      final auth = Dio();
+      auth.interceptors.add(
+        InterceptorsWrapper(
+          onRequest: (o, h) => h.reject(
+            DioException(
+              requestOptions: o,
+              type: DioExceptionType.connectionError,
+            ),
+          ),
+        ),
+      );
+      final a = BiliAccount(store: store, transport: auth);
+      await a.restore();
+      expect(a.hasSession, true);
+      expect(a.profile, isNull);
+      expect(a.status, contains('待验证'));
+      expect(store.value, contains('fixture'));
+      a.dispose();
+    },
+  );
 }

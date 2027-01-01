@@ -158,7 +158,7 @@ class BiliApi {
         ? jsonDecode(response.data)
         : response.data;
     if (j is! Map) throw const ApiFailure('服务返回的数据格式不正确');
-    if (j['code'] == -101 && account.profile != null) {
+    if (j['code'] == -101 && account.hasSession) {
       await account.invalidate();
       throw const ApiFailure('登录已失效，请重新登录');
     }

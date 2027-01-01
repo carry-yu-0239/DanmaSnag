@@ -80,8 +80,55 @@ void main() {
       },
     });
     expect(plan.chooseVideo(1080)?.height, 720);
-    expect(plan.chooseVideo(480), isNull);
+    expect(plan.chooseVideo(480)?.height, 720);
     expect(MediaPlan.fromJson({'is_preview': 1}).restricted, isTrue);
+  });
+  test('portrait tracks follow PiliPlus quality IDs and backup URLs', () {
+    final p = MediaPlan.fromJson({
+      'dash': {
+        'video': [
+          {
+            'id': 80,
+            'width': 1080,
+            'height': 1920,
+            'codecid': 7,
+            'backup_url': ['https://a.bilivideo.com/portrait'],
+          },
+          {
+            'id': 64,
+            'width': 1280,
+            'height': 720,
+            'codecs': 'hev1',
+            'baseUrl': 'https://a.bilivideo.com/landscape',
+          },
+          {
+            'id': 80,
+            'width': 1080,
+            'height': 1920,
+            'codecid': 13,
+            'drm_type': 1,
+            'baseUrl': 'https://a.bilivideo.com/drm',
+          },
+        ],
+      },
+    });
+    final track = p.chooseVideo(1080, supported: {'avc', 'hevc', 'av1'});
+    expect(track?.id, 80);
+    expect(track?.qualityHeight, 1080);
+    expect(track?.family, 'avc');
+    expect(track?.url.host, 'a.bilivideo.com');
+    expect(p.chooseVideo(480, supported: {'hevc'})?.id, 64);
+    expect(
+      MediaPlan.fromJson({
+        'is_preview': true,
+        'dash': {
+          'video': [
+            {'id': 80, 'codecid': 7, 'baseUrl': 'https://a.bilivideo.com/v'},
+          ],
+        },
+      }).chooseVideo(1080),
+      isNull,
+    );
   });
   test('filename is portable', () {
     expect(safeName('CON'), '_CON');

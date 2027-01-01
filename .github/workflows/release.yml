@@ -56,6 +56,28 @@ jobs:
           name: android
           path: artifacts/*.apk
           if-no-files-found: error
+      - name: Build release-targeted Android instrumentation APK
+        run: |
+          command -v ffmpeg >/dev/null || (sudo apt-get update && sudo apt-get install -y ffmpeg)
+          assets=android/app/src/androidTest/assets
+          mkdir -p "$assets"
+          ffmpeg -hide_banner -loglevel error -y -f lavfi -i "color=c=green:s=90x160:r=10:d=1" -an -c:v libx264 -pix_fmt yuv420p -movflags frag_keyframe+empty_moov "$assets/fixture-video.mp4"
+          ffmpeg -hide_banner -loglevel error -y -f lavfi -i "anullsrc=r=44100:cl=mono" -t 1 -c:a aac -movflags frag_keyframe+empty_moov "$assets/fixture-audio.m4a"
+          ffmpeg -hide_banner -loglevel error -y -f lavfi -i "color=c=blue:s=160x90:r=10:d=1" -an -c:v flv "$assets/fixture.flv"
+          (cd android && ./gradlew :app:assembleReleaseAndroidTest)
+          mkdir -p native-tests
+          for folder in build/app/outputs/apk/androidTest android/app/build/outputs/apk/androidTest; do
+            if test -d "$folder"; then
+              find "$folder" -name '*.apk' -print -exec cp {} native-tests/instrumentation.apk \;
+            fi
+          done
+          test -f native-tests/instrumentation.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-instrumentation
+          path: native-tests/instrumentation.apk
+          if-no-files-found: error
+
   android-smoke:
     needs: android
     runs-on: ubuntu-24.04
@@ -66,6 +88,10 @@ jobs:
         with:
           name: android
           path: artifacts
+      - uses: actions/download-artifact@v4
+        with:
+          name: android-instrumentation
+          path: native-tests
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -159,4 +185,4 @@ jobs:
           if gh release view "v$version" >/dev/null 2>&1; then
             echo "Release v$version already exists"; exit 1
           fi
-          gh release create "v$version" dist/* --target "$GITHUB_SHA" --title "DanmaSnag v$version" --notes "Android 启动闪退修复：使用稳定平台通道获取应用数据目录，通过 Android 16 模拟器 release APK 冷启动验证。B 站官方扫码及 Cookie 登录、系统安全存储与登录权限校验；Material 3 设置、用户指定图标、动态配色、编码/画质/音质偏好、剪贴板监听、分P预解析、默认下载内容/目录、命名模板、FLV 转换及队列完成动作。Windows x64 与 Android ABI 分包；APK 为测试签名，仅供新装。真实设备及授权资源端到端流程待验证。"
+          gh release create "v$version" dist/* --target "$GITHUB_SHA" --title "DanmaSnag v$version" --notes "修复画质选轨、登录态恢复和下载阶段闪退风险；Android 原生媒体封装独立进程、Keystore 加密持久化。B 站官方扫码及 Cookie 登录、系统安全存储与登录权限校验；Material 3 设置、用户指定图标、动态配色、编码/画质/音质偏好、剪贴板监听、分P预解析、默认下载内容/目录、命名模板、FLV 转换及队列完成动作。Windows x64 与 Android ABI 分包；APK 为测试签名，仅供新装。真实设备及授权资源端到端流程待验证。"
