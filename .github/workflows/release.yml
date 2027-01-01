@@ -45,6 +45,13 @@ jobs:
           cache: true
       - run: python tool/scaffold.py
       - run: flutter pub get
+      - name: Create one ephemeral Gradle debug identity for app and instrumentation
+        run: |
+          ks="$RUNNER_TEMP/danmasnag-debug.jks"
+          keytool -genkeypair -noprompt -storetype JKS -keystore "$ks" -storepass android -keypass android -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 3650 -dname "CN=Android Debug,O=Android,C=US"
+          mkdir -p "$HOME/.android"
+          cp "$ks" "$HOME/.android/debug.keystore"
+          echo "DANMA_CI_KEYSTORE=$ks" >> "$GITHUB_ENV"
       - run: flutter build apk --release --split-per-abi --target-platform android-arm,android-arm64,android-x64
       - run: |
           mkdir -p artifacts
@@ -67,30 +74,18 @@ jobs:
             fi
           done
           test -f native-tests/instrumentation.apk
-      - name: Sign release and instrumentation APKs with one ephemeral CI identity
+      - name: Verify release and instrumentation certificate identity
         shell: bash
         run: |
           set -euo pipefail
           buildtools=$(find "${ANDROID_HOME:-$ANDROID_SDK_ROOT}/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)
           signer="$buildtools/apksigner"
-          align="$buildtools/zipalign"
-          export DANMA_SIGN_PASS=$(openssl rand -hex 20)
-          echo "::add-mask::$DANMA_SIGN_PASS"
-          ks="$RUNNER_TEMP/danmasnag-ci.jks"
-          keytool -genkeypair -noprompt -storetype JKS -keystore "$ks" -storepass "$DANMA_SIGN_PASS" -keypass "$DANMA_SIGN_PASS" -alias danma-ci -keyalg RSA -keysize 2048 -validity 3650 -dname "CN=DanmaSnag CI test"
-          cert=""
           for apk in artifacts/*.apk native-tests/instrumentation.apk; do
-            "$align" -P 16 -f 4 "$apk" "$apk.aligned"
-            "$signer" sign --ks "$ks" --ks-key-alias danma-ci --ks-pass env:DANMA_SIGN_PASS --key-pass env:DANMA_SIGN_PASS --out "$apk.signed" "$apk.aligned"
-            mv "$apk.signed" "$apk"
-            rm -f "$apk.aligned"
-            current=$("$signer" verify --print-certs "$apk" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | head -1)
-            test -n "$current"
-            if test -z "$cert"; then cert="$current"; else test "$cert" = "$current"; fi
-            echo "$apk: certificate SHA-256 $current"
+            echo "Verifying $apk"
+            "$signer" verify --verbose --print-certs "$apk"
           done
-          rm -f "$ks"
-          unset DANMA_SIGN_PASS
+          python tool/apk_certificate_check.py artifacts/*.apk native-tests/instrumentation.apk
+          rm -f "$DANMA_CI_KEYSTORE"
       - uses: actions/upload-artifact@v4
         with:
           name: android
